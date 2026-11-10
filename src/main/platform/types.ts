@@ -97,3 +97,62 @@ export interface TaskOutcome {
   status: TaskStatus
   message: string
 }
+
+/** 可开考试卷。 */
+export interface ExamPaper {
+  paperId: string
+  paperName: string
+  totalScore: number
+  passingGrade: number
+}
+
+/** 考试页 vData 的关键字段。 */
+export interface ExamPageInfo {
+  allCount: number
+  allQuestionArray: string
+  rsaPublicKeyXml: string
+  code: string
+  examTypeId: string
+  examTypeName: string
+}
+
+/** 学习统计中的考试记录。 */
+export interface ExamAchievement {
+  examDetailId: string
+  examName: string
+  examType: string
+  startTime: string
+  endTime: string
+  mark: number
+}
+
+/** 考试结算结果。 */
+export interface ExamSettlementResult {
+  success: boolean
+  score: number
+  passed: boolean
+  message: string
+}
+
+/** 积分流水记录。 */
+export interface AccumulateRecord {
+  accumulateName: string
+  accumulate: number
+  accumulateDate: string
+  examDetailId: string
+}
+
+/** 单场考试完整链路的结果。 */
+export interface ExamRunResult {
+  paper: ExamPaper
+  ksmxid: string
+  questionCount: number
+  submit: OperationResult
+  settlement: ExamSettlementResult
+  achievement: ExamAchievement | null
+  points: number
+  board: TaskBoard
+}
+
+/** 兼容旧命名。 */
+export type MockExamRunResult = ExamRunResult

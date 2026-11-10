@@ -138,7 +138,7 @@ function findValue(record: JsonRecord, keys: string[]): unknown {
   return undefined
 }
 
-function readString(record: JsonRecord, keys: string[]): string {
+export function readString(record: JsonRecord, keys: string[]): string {
   const value = findValue(record, keys)
   if (typeof value === 'string') {
     return value
@@ -151,7 +151,7 @@ function readString(record: JsonRecord, keys: string[]): string {
   return ''
 }
 
-function readNumber(record: JsonRecord, keys: string[]): number {
+export function readNumber(record: JsonRecord, keys: string[]): number {
   const value = findValue(record, keys)
   if (typeof value === 'number' && Number.isFinite(value)) {
     return value

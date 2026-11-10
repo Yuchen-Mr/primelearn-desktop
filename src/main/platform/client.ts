@@ -1,5 +1,16 @@
 import { EsdtV2Cipher } from './esdt-v2'
+import {
+  buildExamAnswer,
+  parseAccumulateRecords,
+  parseAchievements,
+  parseCreatedKsmxid,
+  parseExamPage,
+  parseExamSubmit,
+  parsePapers,
+  parseSettlement
+} from './exam-parsers'
 import { PlatformHttp } from './http'
+import { createMobileSettlementPayload } from './mobile-settlement'
 import {
   parseCheckIn,
   parseCoursewareCategories,
@@ -14,9 +25,15 @@ import {
   parseTaskBoard
 } from './parsers'
 import type {
+  AccumulateRecord,
   Courseware,
   CoursewareCategory,
   CoursewareDetail,
+  ExamAchievement,
+  ExamPageInfo,
+  ExamPaper,
+  ExamRunResult,
+  ExamSettlementResult,
   FirstIndexInfo,
   KnowledgeArticle,
   KnowledgeCategory,
@@ -311,6 +328,235 @@ export class PlatformClient {
     return fallback
   }
 
+  /** 查询当前题库下可开考的试卷。 */
+  async getPapers(): Promise<ExamPaper[]> {
+    const userId = this.requireUserId()
+    const examTypeId = this.firstIndex?.examTypeId ?? ''
+    if (!examTypeId) {
+      throw new Error('未读取到当前题库 ID，无法查询试卷')
+    }
+
+    const body = await this.http.get(
+      `/ExamManger/P_Paper/SelectCanRunListOne?rows=20&page=1&pid=${encodeURIComponent(userId)}&examtypeid=${encodeURIComponent(examTypeId)}`
+    )
+    return parsePapers(body)
+  }
+
+  /** 创建考试；模拟 type=1，手机 type=2。 */
+  async createExam(paperId: string, type: 1 | 2): Promise<string> {
+    const userId = this.requireUserId()
+    const body = await this.http.postForm('/Home/CreateTempExamOne', {
+      PaperId: paperId,
+      PersonId: userId,
+      IDNumber: '',
+      type: String(type)
+    })
+    return parseCreatedKsmxid(body)
+  }
+
+  /** 进入考试；模拟 style=1，手机 style=0，参数全部 Esdt v2。 */
+  async enterExam(ksmxid: string, style: 0 | 1): Promise<{ success: boolean; message: string }> {
+    const userId = this.requireUserId()
+    const body = await this.http.postForm('/P_ExamDetail/SetOnlineTestOne', {
+      ksmxid: this.encrypt(ksmxid),
+      showBZDA: this.encrypt('0'),
+      style: this.encrypt(String(style)),
+      vErr: this.encrypt('-1'),
+      nc: this.encrypt(''),
+      r: this.encrypt(''),
+      e: this.encrypt(''),
+      b: this.encrypt(''),
+      pid: this.encrypt(userId)
+    })
+    return parseOperation(body)
+  }
+
+  /** 读取考试页并解析 vData。 */
+  async getExamPage(): Promise<ExamPageInfo> {
+    const html = await this.http.getPage('/P_ExamDetail/OnlineTestOne')
+    return parseExamPage(html)
+  }
+
+  /** 提交整卷答案。 */
+  async submitAnswers(
+    answer: string,
+    ksmxid: string
+  ): Promise<{ success: boolean; message: string }> {
+    const body = await this.http.postForm('/Home/DoWriteAnswerAll', {
+      answer,
+      ksmxid
+    })
+    return parseExamSubmit(body)
+  }
+
+  /** 模拟考试结算。 */
+  async settleMockExam(ksmxid: string): Promise<ExamSettlementResult> {
+    const body = await this.http.postForm('/Home/CEndTimeMobil', {
+      ksmxid,
+      mxid2: '',
+      mxid3: ''
+    })
+    return parseSettlement(body)
+  }
+
+  /** 手机考试结算；RSA 公钥必须来自本场考试页 vData.my。 */
+  async settleMobileExam(ksmxid: string, rsaPublicKeyXml: string): Promise<ExamSettlementResult> {
+    const { mxid2, mxid3 } = createMobileSettlementPayload(ksmxid, rsaPublicKeyXml)
+    const body = await this.http.postForm('/Home/CEndTimeOne', {
+      ksmxid,
+      mxid2,
+      mxid3
+    })
+    return parseSettlement(body)
+  }
+
+  /** 读取学习统计中的考试记录。 */
+  async getAchievements(type = '手机模拟'): Promise<ExamAchievement[]> {
+    const userId = this.requireUserId()
+    const body = await this.http.get(
+      `/ExamManger/P_ExamDetail/GetPersonExamAchievementListOne?rows=20&page=1&pid=${encodeURIComponent(userId)}&type=${encodeURIComponent(type)}`
+    )
+    return parseAchievements(body)
+  }
+
+  /** 读取最近积分流水。 */
+  async getRecentAccumulate(rows = 20, page = 1): Promise<AccumulateRecord[]> {
+    const userId = this.requireUserId()
+    const body = await this.http.get(
+      `/ArchiveManger/D_PersonAccumulate/GetMyAccumulateListOne?rows=${rows}&page=${page}&pid=${this.encryptedParam(userId)}`
+    )
+    return parseAccumulateRecords(body)
+  }
+
+  /** 单账号模拟考试完整链路（type=1/style=1）。 */
+  runMockExam(options: {
+    holdSeconds: number
+    paperId?: string
+    onProgress?: (message: string) => void
+  }): Promise<ExamRunResult> {
+    return this.runExam({
+      type: 1,
+      style: 1,
+      achievementType: '手机模拟',
+      ...options
+    })
+  }
+
+  /** 单账号手机考试完整链路（type=2/style=0/加密结算）。 */
+  runMobileExam(options: {
+    holdSeconds: number
+    paperId?: string
+    onProgress?: (message: string) => void
+  }): Promise<ExamRunResult> {
+    return this.runExam({
+      type: 2,
+      style: 0,
+      achievementType: '手机自测',
+      ...options
+    })
+  }
+
+  private async runExam(options: {
+    type: 1 | 2
+    style: 0 | 1
+    achievementType: string
+    holdSeconds: number
+    paperId?: string
+    onProgress?: (message: string) => void
+  }): Promise<ExamRunResult> {
+    const onProgress = options.onProgress
+    const papers = await this.getPapers()
+    if (papers.length === 0) {
+      throw new Error('当前题库没有可考试卷')
+    }
+
+    const paper = options.paperId
+      ? papers.find((item) => item.paperId === options.paperId)
+      : papers[0]
+    if (!paper) {
+      throw new Error('指定试卷不在可开考列表中')
+    }
+
+    onProgress?.(`选择试卷：${paper.paperName || paper.paperId}`)
+    onProgress?.('创建考试')
+    const ksmxid = await this.createExam(paper.paperId, options.type)
+
+    onProgress?.('进入考试')
+    const entered = await this.enterExam(ksmxid, options.style)
+    if (!entered.success) {
+      throw new Error(`进入考试失败：${entered.message || '平台未返回原因'}`)
+    }
+
+    onProgress?.('读取试卷')
+    await delay(300)
+    const page = await this.getExamPage()
+    const answer = buildExamAnswer(page.allQuestionArray)
+    const questionCount = answer.split('|').length
+
+    const holdSeconds = Math.max(0, options.holdSeconds)
+    onProgress?.(`挂机 ${holdSeconds} 秒`)
+    await delay(holdSeconds * 1000)
+
+    onProgress?.('交卷')
+    const submit = await this.submitAnswers(answer, ksmxid)
+    if (!submit.success) {
+      throw new Error(`提交答案失败：${submit.message || '平台未返回原因'}`)
+    }
+
+    onProgress?.('结算')
+    const settlement =
+      options.type === 2
+        ? await this.settleMobileExam(ksmxid, page.rsaPublicKeyXml)
+        : await this.settleMockExam(ksmxid)
+
+    onProgress?.('核验')
+    let achievement: ExamAchievement | null = null
+    let points = 0
+    let board = await this.getTaskBoard()
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await delay(attempt === 0 ? 1000 : 5000)
+      try {
+        const achievements = await this.getAchievements(options.achievementType)
+        achievement =
+          achievements.find((item) => item.examDetailId.toLowerCase() === ksmxid.toLowerCase()) ??
+          null
+      } catch {
+        // 学习统计读取失败不影响流水核验。
+      }
+
+      try {
+        const records = await this.getRecentAccumulate(20, 1)
+        points = records
+          .filter((item) => item.examDetailId.toLowerCase() === ksmxid.toLowerCase())
+          .reduce((sum, item) => sum + item.accumulate, 0)
+      } catch {
+        // 积分流水读取失败时保留上一次结果。
+      }
+
+      try {
+        board = await this.getTaskBoard()
+      } catch {
+        // 任务板读取失败时保留上一次快照。
+      }
+
+      if (points > 0 && achievement?.endTime) {
+        break
+      }
+    }
+
+    return {
+      paper,
+      ksmxid,
+      questionCount,
+      submit,
+      settlement,
+      achievement,
+      points,
+      board
+    }
+  }
+
   private encrypt(value: string): string {
     return this.esdt.encrypt(value)
   }
@@ -326,4 +572,10 @@ export class PlatformClient {
 
     return this.loginResult.userId
   }
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, milliseconds)
+  })
 }

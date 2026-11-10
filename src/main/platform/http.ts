@@ -6,6 +6,7 @@ interface RequestOptions {
   /** 是否带 X-Requested-With；接口请求默认 true，验证码等页面请求为 false。 */
   ajax?: boolean
   timeoutMs?: number
+  referer?: string
 }
 
 /** 单账号 Cookie 容器，避免多账号共享会话。 */
@@ -56,6 +57,11 @@ export class PlatformHttp {
     return this.send('GET', path, undefined, options)
   }
 
+  /** 读取 HTML 页面；不带 AJAX 标识，可带 Referer。 */
+  getPage(path: string, referer?: string): Promise<string> {
+    return this.send('GET', path, undefined, { ajax: false, referer })
+  }
+
   postForm(
     path: string,
     fields: Record<string, string>,
@@ -91,6 +97,10 @@ export class PlatformHttp {
     const cookie = this.cookies.toHeader()
     if (cookie) {
       headers.Cookie = cookie
+    }
+
+    if (options.referer) {
+      headers.Referer = new URL(options.referer, this.baseUrl + '/').toString()
     }
 
     const response = await fetch(new URL(path, this.baseUrl + '/'), {
