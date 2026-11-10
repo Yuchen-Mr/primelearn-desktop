@@ -1,0 +1,136 @@
+import { ipcMain } from 'electron'
+import {
+  ACCOUNT_CHANNELS,
+  type AccountDto,
+  type AccountVerifyResult,
+  type AddAccountInput,
+  type IpcResult
+} from '../../shared/ipc'
+import { PlatformClient } from '../platform/client'
+import type { AccountStore } from '../storage/account-store'
+
+function success<T>(data: T): IpcResult<T> {
+  return { ok: true, data }
+}
+
+function failure(code: string, message: string): IpcResult<never> {
+  return { ok: false, error: { code, message } }
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function isValidIdCard(value: string): boolean {
+  return /^\d{15}$/.test(value) || /^\d{17}[\dXx]$/.test(value)
+}
+
+/** 注册账号管理 IPC；只传摘要，明文凭据不出主进程。 */
+export function registerAccountIpc(accounts: AccountStore, baseUrl: string): void {
+  ipcMain.handle(ACCOUNT_CHANNELS.list, () => success(accounts.list()))
+
+  ipcMain.handle(
+    ACCOUNT_CHANNELS.add,
+    (_event, input: Partial<AddAccountInput> | undefined): IpcResult<AccountDto> => {
+      const idCard = typeof input?.idCard === 'string' ? input.idCard.trim() : ''
+      const password = typeof input?.password === 'string' ? input.password : ''
+      if (!isValidIdCard(idCard)) {
+        return failure('INVALID_ID_CARD', '证件号格式不正确')
+      }
+      if (!password) {
+        return failure('INVALID_PASSWORD', '密码不能为空')
+      }
+
+      try {
+        return success(
+          accounts.add({
+            idCard,
+            password,
+            name: typeof input?.name === 'string' ? input.name : undefined
+          })
+        )
+      } catch (error) {
+        return failure('STORE_ERROR', describe(error))
+      }
+    }
+  )
+
+  ipcMain.handle(
+    ACCOUNT_CHANNELS.setEnabled,
+    (_event, id: unknown, enabled: unknown): IpcResult<AccountDto> => {
+      if (typeof id !== 'string' || typeof enabled !== 'boolean') {
+        return failure('INVALID_INPUT', '参数不正确')
+      }
+
+      const updated = accounts.setEnabled(id, enabled)
+      return updated ? success(updated) : failure('NOT_FOUND', '账号不存在')
+    }
+  )
+
+  ipcMain.handle(
+    ACCOUNT_CHANNELS.remove,
+    (_event, id: unknown): IpcResult<{ removed: boolean }> => {
+      if (typeof id !== 'string') {
+        return failure('INVALID_INPUT', '参数不正确')
+      }
+
+      return success({ removed: accounts.remove(id) })
+    }
+  )
+
+  ipcMain.handle(
+    ACCOUNT_CHANNELS.updatePassword,
+    (_event, id: unknown, password: unknown): IpcResult<AccountDto> => {
+      if (typeof id !== 'string' || typeof password !== 'string' || !password) {
+        return failure('INVALID_INPUT', '参数不正确')
+      }
+
+      try {
+        const updated = accounts.updatePassword(id, password)
+        return updated ? success(updated) : failure('NOT_FOUND', '账号不存在')
+      } catch (error) {
+        return failure('STORE_ERROR', describe(error))
+      }
+    }
+  )
+
+  ipcMain.handle(
+    ACCOUNT_CHANNELS.verify,
+    async (_event, id: unknown): Promise<IpcResult<AccountVerifyResult>> => {
+      if (typeof id !== 'string') {
+        return failure('INVALID_INPUT', '参数不正确')
+      }
+      if (!baseUrl) {
+        return failure('NO_BASE_URL', '未配置平台地址')
+      }
+
+      const credentials = accounts.credentials(id)
+      if (!credentials) {
+        return failure('NOT_FOUND', '账号不存在')
+      }
+
+      try {
+        const client = new PlatformClient({
+          baseUrl,
+          idCard: credentials.idCard,
+          password: credentials.password
+        })
+        const { login } = await client.login()
+        accounts.markLogin(id, login.userId, login.userName)
+        return success({
+          success: true,
+          message: '登录成功',
+          name: login.userName,
+          userId: login.userId
+        })
+      } catch (error) {
+        return success({
+          success: false,
+          message: describe(error),
+          name: '',
+          userId: ''
+        })
+      }
+    }
+  )
+}
