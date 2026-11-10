@@ -1,5 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { PlatformClient, isVideoWindowOpen } from '../main/platform/client'
+import {
+  DEFAULT_EXAM_RUN_CONFIG,
+  planExamRound,
+  type ExamRunConfig
+} from '../main/platform/exam-planner'
+import { ExamRunner } from '../main/platform/exam-runner'
+import { ExamSessionStore, storeFileKey } from '../main/platform/exam-session-store'
 import type { TaskBoard, TaskOutcome } from '../main/platform/types'
 
 const COMMANDS = new Set([
@@ -8,6 +16,7 @@ const COMMANDS = new Set([
   'papers',
   'mock',
   'mobile',
+  'rounds',
   'checkin',
   'knowledge',
   'video',
@@ -90,10 +99,32 @@ async function runTask(action: () => Promise<TaskOutcome>): Promise<void> {
 
 function printUsage(): void {
   console.log('用法：npm run probe -- <command> [--apply]')
-  console.log('命令：login | board | papers | mock | mobile | checkin | knowledge | video | all')
+  console.log(
+    '命令：login | board | papers | mock | mobile | rounds | checkin | knowledge | video | all'
+  )
   console.log('--apply：真正执行写操作；不加时只读。')
   console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
+  console.log(
+    'rounds 可选：--max=2|4|8、--create-gap=120、--submit-gap=120、--review-gap=120、--max-rounds=6、--hold=60、--paper=<试卷ID>、--reset'
+  )
   console.log('环境变量：PRIMELEARN_BASE_URL、PRIMELEARN_IDCARD、PRIMELEARN_PASSWORD')
+}
+
+function printRoundPlan(plan: ReturnType<typeof planExamRound>): void {
+  if (!plan) {
+    console.log('考试类任务已完成或无可执行场次。')
+    return
+  }
+
+  console.log(
+    `\n单轮计划：${plan.sessions.length} 场，每场挂机 ${plan.holdSeconds} 秒，缺口（模拟 ${plan.mockGap} / 手机 ${plan.mobileGap} / 题数 ${plan.questionGap} / 时长 ${plan.studyGap} 秒）`
+  )
+  for (const session of plan.sessions) {
+    console.log(`- ${session.label}：type=${session.type} style=${session.style}`)
+  }
+  if (plan.partial) {
+    console.log('提示：单轮上限不足，需要后续轮次继续补齐。')
+  }
 }
 
 function printPapers(
@@ -136,6 +167,54 @@ function readStringOption(args: string[], name: string): string | undefined {
   const prefix = `--${name}=`
   const value = args.find((arg) => arg.startsWith(prefix))
   return value ? value.slice(prefix.length) : undefined
+}
+
+/** 读取 rounds 的场次与间隔参数；2/4/8 是单轮最多场次。 */
+function readExamRunConfig(args: string[]): ExamRunConfig {
+  const maxSessions = readNumberOption(args, 'max', DEFAULT_EXAM_RUN_CONFIG.maxSessions)
+  if (maxSessions !== 2 && maxSessions !== 4 && maxSessions !== 8) {
+    throw new Error('--max 只能是 2、4 或 8')
+  }
+
+  const createGapSeconds = readNumberOption(
+    args,
+    'create-gap',
+    DEFAULT_EXAM_RUN_CONFIG.createGapSeconds
+  )
+  const submitGapSeconds = readNumberOption(
+    args,
+    'submit-gap',
+    DEFAULT_EXAM_RUN_CONFIG.submitGapSeconds
+  )
+  const reviewGapSeconds = readNumberOption(
+    args,
+    'review-gap',
+    DEFAULT_EXAM_RUN_CONFIG.reviewGapSeconds
+  )
+  const maxRounds = readNumberOption(args, 'max-rounds', DEFAULT_EXAM_RUN_CONFIG.maxRounds)
+
+  for (const [name, value] of [
+    ['create-gap', createGapSeconds],
+    ['submit-gap', submitGapSeconds],
+    ['review-gap', reviewGapSeconds]
+  ] as const) {
+    if (value < 0 || value > 3600) {
+      throw new Error(`--${name} 必须在 0–3600 秒之间`)
+    }
+  }
+
+  if (maxRounds < 1) {
+    throw new Error('--max-rounds 必须大于等于 1')
+  }
+
+  return {
+    ...DEFAULT_EXAM_RUN_CONFIG,
+    maxSessions,
+    createGapSeconds,
+    submitGapSeconds,
+    reviewGapSeconds,
+    maxRounds
+  }
 }
 
 async function main(): Promise<void> {
@@ -220,6 +299,63 @@ async function main(): Promise<void> {
     )
     console.log(`- 积分流水：${result.points} 分`)
     printBoard(result.board)
+    return
+  }
+
+  if (command === 'rounds') {
+    const config = readExamRunConfig(args)
+    printRoundPlan(planExamRound(board, config))
+
+    if (!apply) {
+      console.log('\n只读模式：未创建考试。加 --apply 才会执行轮次循环。')
+      return
+    }
+
+    const holdOption = readStringOption(args, 'hold')
+    const statePath = resolve(
+      process.env.PRIMELEARN_DATA_DIR?.trim() || 'data',
+      'exam-runs',
+      `${storeFileKey(login.userId)}.json`
+    )
+    const store = new ExamSessionStore(statePath)
+    if (args.includes('--reset')) {
+      store.clear()
+      console.log('已清除本地考试场次状态。')
+    }
+    console.log(`场次状态文件：${statePath}`)
+
+    const runner = new ExamRunner(
+      client,
+      {
+        ...config,
+        accountKey: login.userId,
+        paperId: readStringOption(args, 'paper'),
+        holdOverrideSeconds:
+          holdOption === undefined ? undefined : readNumberOption(args, 'hold', 0),
+        store
+      },
+      (message) => console.log(`[轮次] ${message}`)
+    )
+    const result = await runner.run()
+
+    for (const roundResult of result.rounds) {
+      console.log(
+        `\n第 ${roundResult.round} 轮：开考 ${roundResult.opened} 场，${roundResult.progressed ? '任务板有增长' : '任务板无增长'}`
+      )
+      for (const session of roundResult.sessions) {
+        console.log(
+          `- ${session.label}（${session.ksmxid}）：交卷${session.submitSuccess ? '成功' : '失败'}，积分 ${session.points}，补交 ${session.repaired} 次，${session.message}`
+        )
+        if (session.settlement) {
+          console.log(
+            `  结算：${session.settlement.success ? '成功' : '失败'}，${session.settlement.score} 分，${session.settlement.passed ? '合格' : '不合格'}，${session.settlement.message}`
+          )
+        }
+      }
+    }
+
+    printBoard(result.board)
+    console.log(result.complete ? '\n考试类任务已完成。' : '\n考试类任务未完成。')
     return
   }
 

@@ -342,15 +342,19 @@ export class PlatformClient {
     return parsePapers(body)
   }
 
-  /** 创建考试；模拟 type=1，手机 type=2。 */
+  /** 创建考试；模拟 type=1，手机 type=2。平台组卷较慢，单独放宽超时。 */
   async createExam(paperId: string, type: 1 | 2): Promise<string> {
     const userId = this.requireUserId()
-    const body = await this.http.postForm('/Home/CreateTempExamOne', {
-      PaperId: paperId,
-      PersonId: userId,
-      IDNumber: '',
-      type: String(type)
-    })
+    const body = await this.http.postForm(
+      '/Home/CreateTempExamOne',
+      {
+        PaperId: paperId,
+        PersonId: userId,
+        IDNumber: '',
+        type: String(type)
+      },
+      { timeoutMs: 90_000 }
+    )
     return parseCreatedKsmxid(body)
   }
 

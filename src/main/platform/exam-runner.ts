@@ -1,0 +1,537 @@
+import type { PlatformClient } from './client'
+import {
+  DEFAULT_EXAM_RUN_CONFIG,
+  examProgressScore,
+  isExamComplete,
+  isTaskComplete,
+  planExamRound,
+  type ExamRoundPlan,
+  type ExamRunConfig,
+  type PlannedExamSession
+} from './exam-planner'
+import { buildExamAnswer } from './exam-parsers'
+import {
+  todayKey,
+  type ExamSessionStore,
+  type PersistedExamRound,
+  type PersistedExamRun,
+  type PersistedExamSession
+} from './exam-session-store'
+import type {
+  AccumulateRecord,
+  ExamAchievement,
+  ExamPaper,
+  ExamSettlementResult,
+  TaskBoard
+} from './types'
+
+export interface ExamRunnerOptions extends ExamRunConfig {
+  /** 状态文件归属的账号标识，用于区分多账号。 */
+  accountKey?: string
+  paperId?: string
+  /** 仅用于联调：覆盖计划中的挂机秒数。 */
+  holdOverrideSeconds?: number
+  /** 不传时不做持久化。 */
+  store?: ExamSessionStore
+}
+
+export interface SessionRunResult {
+  label: string
+  ksmxid: string
+  type: 1 | 2
+  submitSuccess: boolean
+  settlement: ExamSettlementResult | null
+  achievement: ExamAchievement | null
+  points: number
+  pointed: boolean
+  repaired: number
+  ledgerAvailable: boolean
+  message: string
+}
+
+export interface RoundRunResult {
+  round: number
+  plan: ExamRoundPlan
+  opened: number
+  sessions: SessionRunResult[]
+  before: TaskBoard
+  after: TaskBoard
+  progressed: boolean
+}
+
+export interface ExamLoopResult {
+  rounds: RoundRunResult[]
+  board: TaskBoard
+  complete: boolean
+}
+
+interface VerificationResult {
+  points: number
+  achievement: ExamAchievement | null
+  ledgerAvailable: boolean
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, milliseconds)
+  })
+}
+
+async function waitUntil(timestamp: number): Promise<void> {
+  const remaining = timestamp - Date.now()
+  if (remaining > 0) {
+    await delay(remaining)
+  }
+}
+
+function toSessionResult(session: PersistedExamSession): SessionRunResult {
+  return {
+    label: session.label,
+    ksmxid: session.ksmxid,
+    type: session.type,
+    submitSuccess: session.submitSuccess,
+    settlement: session.settlement,
+    achievement: session.achievement,
+    points: session.points,
+    pointed: session.points > 0,
+    repaired: session.repaired,
+    ledgerAvailable: session.ledgerAvailable,
+    message: session.message
+  }
+}
+
+/**
+ * 单账号多轮考试执行器。
+ * 负责：开考间隔、并行挂机、逐场交卷、逐场复核、立即补交、轮次循环。
+ * 传入 store 后，未完成的轮次会落盘，重启后从上次阶段继续。
+ */
+export class ExamRunner {
+  private readonly client: PlatformClient
+  private readonly options: ExamRunnerOptions
+  private readonly onProgress?: (message: string) => void
+  private readonly store?: ExamSessionStore
+  private state: PersistedExamRun
+  private questionCountHint?: number
+
+  constructor(
+    client: PlatformClient,
+    options: Partial<ExamRunnerOptions> = {},
+    onProgress?: (message: string) => void
+  ) {
+    this.client = client
+    this.options = { ...DEFAULT_EXAM_RUN_CONFIG, ...options }
+    this.onProgress = onProgress
+    this.store = this.options.store
+    this.state = {
+      version: 1,
+      accountKey: this.options.accountKey ?? 'default',
+      dateKey: todayKey(),
+      updatedAt: Date.now(),
+      activeRound: null,
+      complete: false
+    }
+  }
+
+  async run(): Promise<ExamLoopResult> {
+    this.state = this.loadState()
+    const rounds: RoundRunResult[] = []
+    let noProgress = 0
+
+    const active = this.state.activeRound
+    if (active) {
+      this.questionCountHint =
+        active.sessions.reduce((max, session) => Math.max(max, session.questionCount), 0) ||
+        undefined
+
+      const board = await this.client.getTaskBoard()
+      if (isExamComplete(board)) {
+        this.state.activeRound = null
+        this.state.complete = true
+        this.saveState()
+        return { rounds, board, complete: true }
+      }
+
+      this.onProgress?.(`恢复第 ${active.round} 轮：已开考 ${active.sessions.length} 场`)
+      const result = await this.completeRound(active)
+      rounds.push(result)
+      if (!result.progressed) {
+        noProgress = 1
+      }
+    }
+
+    const firstRound = (active?.round ?? 0) + 1
+    for (let round = firstRound; round <= this.options.maxRounds; round += 1) {
+      const before = await this.client.getTaskBoard()
+      if (isExamComplete(before)) {
+        this.state.activeRound = null
+        this.state.complete = true
+        this.saveState()
+        return { rounds, board: before, complete: true }
+      }
+
+      const plan = planExamRound(before, this.options, this.questionCountHint)
+      if (!plan) {
+        return this.finish(before, rounds)
+      }
+
+      this.onProgress?.(
+        `第 ${round} 轮：${plan.sessions.length} 场，每场挂机 ${this.options.holdOverrideSeconds ?? plan.holdSeconds} 秒`
+      )
+      const result = await this.startRound(round, plan, before)
+      rounds.push(result)
+
+      if (result.progressed) {
+        noProgress = 0
+      } else {
+        noProgress += 1
+      }
+
+      if (noProgress >= 2) {
+        this.onProgress?.('连续两轮任务板无增长，停止考试循环。')
+        break
+      }
+    }
+
+    return this.finish(await this.client.getTaskBoard(), rounds)
+  }
+
+  private async startRound(
+    round: number,
+    plan: ExamRoundPlan,
+    before: TaskBoard
+  ): Promise<RoundRunResult> {
+    const paper = await this.resolvePaper(this.options.paperId)
+    if (!paper) {
+      throw new Error('当前题库没有可考试卷')
+    }
+
+    const active: PersistedExamRound = {
+      round,
+      paperId: paper.paperId,
+      plan,
+      before,
+      sessions: [],
+      lastSubmitAt: 0,
+      reviewFinishedAt: 0
+    }
+    this.state.activeRound = active
+    this.saveState()
+
+    return this.completeRound(active, paper)
+  }
+
+  /** 开考并跟进本轮的每一场；可重复调用，按阶段跳过已完成步骤。 */
+  private async completeRound(
+    active: PersistedExamRound,
+    knownPaper?: ExamPaper | null
+  ): Promise<RoundRunResult> {
+    let paper = knownPaper
+    if (paper === undefined) {
+      paper = await this.resolvePaper(active.paperId)
+      if (!paper) {
+        this.onProgress?.('未找到可考试卷，跳过剩余开考')
+      }
+    }
+
+    await this.openSessions(active, paper ?? null)
+
+    if (active.sessions.length === 0) {
+      const after = await this.client.getTaskBoard()
+      this.state.activeRound = null
+      this.saveState()
+      return {
+        round: active.round,
+        plan: active.plan,
+        opened: 0,
+        sessions: [],
+        before: active.before,
+        after,
+        progressed: false
+      }
+    }
+
+    await this.submitAll(active)
+
+    const after = await this.client.getTaskBoard()
+    const result: RoundRunResult = {
+      round: active.round,
+      plan: active.plan,
+      opened: active.sessions.length,
+      sessions: active.sessions.map(toSessionResult),
+      before: active.before,
+      after,
+      progressed: examProgressScore(after) > examProgressScore(active.before)
+    }
+
+    this.state.activeRound = null
+    this.saveState()
+    return result
+  }
+
+  private async openSessions(active: PersistedExamRound, paper: ExamPaper | null): Promise<void> {
+    let lastActionAt = active.sessions.reduce((max, session) => Math.max(max, session.openedAt), 0)
+
+    for (let index = 0; index < active.plan.sessions.length && paper; index += 1) {
+      const item = active.plan.sessions[index]
+      if (active.sessions.some((session) => session.label === item.label)) {
+        continue
+      }
+
+      if (lastActionAt > 0) {
+        await waitUntil(lastActionAt + this.options.createGapSeconds * 1000)
+      }
+
+      try {
+        this.onProgress?.(`开考：${item.label}`)
+        const ksmxid = await this.client.createExam(paper.paperId, item.type)
+        const entered = await this.client.enterExam(ksmxid, item.style)
+        if (!entered.success) {
+          this.onProgress?.(`${item.label} 进入失败：${entered.message}`)
+          lastActionAt = Date.now()
+          continue
+        }
+
+        await delay(300)
+        const page = await this.client.getExamPage()
+        const answer = buildExamAnswer(page.allQuestionArray)
+        const questionCount = answer.split('|').length
+        this.questionCountHint ??= questionCount
+
+        active.sessions.push({
+          label: item.label,
+          ksmxid,
+          type: item.type,
+          style: item.style,
+          answer,
+          rsaPublicKeyXml: page.rsaPublicKeyXml,
+          openedAt: Date.now(),
+          questionCount,
+          stage: 'opened',
+          submitAt: null,
+          settledAt: null,
+          verifiedAt: null,
+          submitSuccess: false,
+          settlement: null,
+          achievement: null,
+          points: 0,
+          repaired: 0,
+          saturated: false,
+          ledgerAvailable: false,
+          message: ''
+        })
+        lastActionAt = Date.now()
+        this.saveState()
+      } catch (error) {
+        lastActionAt = Date.now()
+        this.onProgress?.(
+          `${item.label} 开考失败：${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
+  }
+
+  private async submitAll(active: PersistedExamRound): Promise<void> {
+    for (const session of active.sessions) {
+      if (session.stage === 'verified') {
+        continue
+      }
+
+      await this.submitSession(active, session)
+    }
+  }
+
+  private async submitSession(
+    active: PersistedExamRound,
+    session: PersistedExamSession
+  ): Promise<void> {
+    const holdSeconds = this.options.holdOverrideSeconds ?? active.plan.holdSeconds
+
+    if (session.stage === 'opened') {
+      const target = session.openedAt + Math.max(0, holdSeconds) * 1000
+      const earliest = Math.max(
+        target,
+        active.lastSubmitAt + this.options.submitGapSeconds * 1000,
+        active.reviewFinishedAt
+      )
+      await waitUntil(earliest)
+
+      this.onProgress?.(`交卷：${session.label}`)
+      const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
+      active.lastSubmitAt = Date.now()
+      session.submitAt = active.lastSubmitAt
+      session.submitSuccess = submit.success
+
+      if (!submit.success) {
+        session.stage = 'verified'
+        session.verifiedAt = active.lastSubmitAt
+        session.message = `交卷失败：${submit.message || '平台未返回原因'}`
+        this.saveState()
+        return
+      }
+
+      session.stage = 'submitted'
+      this.saveState()
+    }
+
+    if (session.stage === 'submitted') {
+      session.settlement = await this.settle(session)
+      session.settledAt = Date.now()
+      session.stage = 'settled'
+      this.onProgress?.(`结算：${session.label}`)
+      this.saveState()
+    }
+
+    if (session.stage === 'settled') {
+      await waitUntil((session.settledAt ?? Date.now()) + this.options.reviewGapSeconds * 1000)
+      let verification = await this.verify(session)
+
+      while (
+        verification.ledgerAvailable &&
+        verification.points === 0 &&
+        session.repaired < this.options.maxRepairAttempts
+      ) {
+        if (await this.isPointTaskComplete(session.type)) {
+          this.onProgress?.(`${session.label} 对应任务已满，跳过补交`)
+          session.saturated = true
+          break
+        }
+
+        session.repaired += 1
+        await waitUntil(active.lastSubmitAt + this.options.submitGapSeconds * 1000)
+        this.onProgress?.(`补交：${session.label} 第 ${session.repaired} 次`)
+        const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
+        active.lastSubmitAt = Date.now()
+        session.submitAt = active.lastSubmitAt
+        session.submitSuccess = submit.success
+        if (!submit.success) {
+          this.saveState()
+          break
+        }
+
+        session.stage = 'submitted'
+        this.saveState()
+        session.settlement = await this.settle(session)
+        session.settledAt = Date.now()
+        session.stage = 'settled'
+        this.saveState()
+
+        await waitUntil(session.settledAt + this.options.reviewGapSeconds * 1000)
+        verification = await this.verify(session)
+      }
+
+      session.achievement = verification.achievement
+      session.points = verification.points
+      session.ledgerAvailable = verification.ledgerAvailable
+      session.message = session.saturated
+        ? '对应任务已满，未计入积分'
+        : verification.ledgerAvailable
+          ? verification.points > 0
+            ? `已到账 ${verification.points} 分`
+            : '流水未到账'
+          : '积分流水不可用，未核验'
+      session.stage = 'verified'
+      session.verifiedAt = Date.now()
+      active.reviewFinishedAt = session.verifiedAt
+      this.saveState()
+    }
+  }
+
+  private async resolvePaper(paperId?: string): Promise<ExamPaper | null> {
+    const papers = await this.client.getPapers()
+    if (papers.length === 0) {
+      return null
+    }
+
+    if (!paperId) {
+      return papers[0]
+    }
+
+    return papers.find((item) => item.paperId === paperId) ?? null
+  }
+
+  private settle(session: PersistedExamSession): Promise<ExamSettlementResult> {
+    return session.type === 2
+      ? this.client.settleMobileExam(session.ksmxid, session.rsaPublicKeyXml)
+      : this.client.settleMockExam(session.ksmxid)
+  }
+
+  /** 该场次对应的积分任务是否已满；已满时补交不会再产生积分。 */
+  private async isPointTaskComplete(type: 1 | 2): Promise<boolean> {
+    try {
+      const board = await this.client.getTaskBoard()
+      return isTaskComplete(board, type === 2 ? 'MobileExam' : 'MockExam')
+    } catch {
+      return false
+    }
+  }
+
+  private async verify(session: PersistedExamSession): Promise<VerificationResult> {
+    let ledgerAvailable = true
+    let records: AccumulateRecord[] = []
+    try {
+      records = await this.client.getRecentAccumulate(20, 1)
+    } catch {
+      ledgerAvailable = false
+    }
+
+    let achievements: ExamAchievement[] = []
+    try {
+      achievements = await this.client.getAchievements(session.type === 2 ? '手机自测' : '手机模拟')
+    } catch {
+      // 学习统计读取失败不影响流水判断。
+    }
+
+    const points = records
+      .filter((record) => record.examDetailId.toLowerCase() === session.ksmxid.toLowerCase())
+      .reduce((sum, record) => sum + record.accumulate, 0)
+    const achievement =
+      achievements.find(
+        (item) => item.examDetailId.toLowerCase() === session.ksmxid.toLowerCase()
+      ) ?? null
+
+    return { points, achievement, ledgerAvailable }
+  }
+
+  private loadState(): PersistedExamRun {
+    const accountKey = this.options.accountKey ?? 'default'
+    const dateKey = todayKey()
+    const stored = this.store?.load() ?? null
+
+    if (
+      stored &&
+      stored.accountKey === accountKey &&
+      stored.dateKey === dateKey &&
+      !stored.complete
+    ) {
+      return stored
+    }
+
+    return {
+      version: 1,
+      accountKey,
+      dateKey,
+      updatedAt: Date.now(),
+      activeRound: null,
+      complete: false
+    }
+  }
+
+  private saveState(): void {
+    if (!this.store) {
+      return
+    }
+
+    this.state.updatedAt = Date.now()
+    this.store.save(this.state)
+  }
+
+  private finish(board: TaskBoard, rounds: RoundRunResult[]): ExamLoopResult {
+    const complete = isExamComplete(board)
+    this.state.activeRound = null
+    this.state.complete = complete
+    this.saveState()
+    return { rounds, board, complete }
+  }
+}
+
+export type { PlannedExamSession }

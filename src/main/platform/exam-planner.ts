@@ -1,0 +1,201 @@
+import type { TaskBoard, TaskItem } from './types'
+
+/** 单轮考试执行配置；对应原型里的场次与间隔设置。 */
+export interface ExamRunConfig {
+  maxSessions: 2 | 4 | 8
+  createGapSeconds: number
+  submitGapSeconds: number
+  reviewGapSeconds: number
+  maxRounds: number
+  maxRepairAttempts: number
+  mockPointsPerSession: number
+  mobilePointsPerSession: number
+  requiredQuestions: number
+  requiredStudySeconds: number
+  questionsPerSession: number
+  minHoldSeconds: number
+  maxHoldSeconds: number
+}
+
+export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
+  maxSessions: 8,
+  createGapSeconds: 120,
+  submitGapSeconds: 120,
+  reviewGapSeconds: 120,
+  maxRounds: 6,
+  maxRepairAttempts: 2,
+  mockPointsPerSession: 4,
+  mobilePointsPerSession: 8,
+  requiredQuestions: 300,
+  requiredStudySeconds: 7200,
+  questionsPerSession: 100,
+  minHoldSeconds: 600,
+  maxHoldSeconds: 5400
+}
+
+export interface PlannedExamSession {
+  index: number
+  type: 1 | 2
+  style: 0 | 1
+  label: string
+}
+
+export interface ExamRoundPlan {
+  sessions: PlannedExamSession[]
+  holdSeconds: number
+  mockGap: number
+  mobileGap: number
+  questionGap: number
+  studyGap: number
+  requiredSessions: number
+  partial: boolean
+}
+
+function findItem(board: TaskBoard, criterion: string): TaskItem | undefined {
+  return board.items.find((item) => item.criterion === criterion)
+}
+
+function ceilDiv(value: number, divisor: number): number {
+  if (value <= 0) {
+    return 0
+  }
+
+  return Math.ceil(value / Math.max(1, divisor))
+}
+
+function roundUpToMinute(seconds: number): number {
+  return Math.ceil(seconds / 60) * 60
+}
+
+/** 解析任务板“已答 N 题”。 */
+export function answeredQuestionCount(state: string): number {
+  const match = /已答\s*(\d+)\s*题/.exec(state)
+  return match ? Number.parseInt(match[1], 10) : 0
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value))
+}
+
+/**
+ * 按任务板缺口计算单轮场次。
+ * 2/4/8 是单轮上限，实际场次由积分、题数、时长缺口共同决定。
+ */
+export function planExamRound(
+  board: TaskBoard,
+  config: ExamRunConfig,
+  questionCountHint?: number
+): ExamRoundPlan | null {
+  const mock = findItem(board, 'MockExam')
+  const mobile = findItem(board, 'MobileExam')
+  const exercises = findItem(board, 'MobileExercises')
+  const study = findItem(board, 'StudyTime')
+
+  const mockGap = mock ? Math.max(0, mock.maxAccumulate - mock.curAccumulate) : 0
+  const mobileGap = mobile ? Math.max(0, mobile.maxAccumulate - mobile.curAccumulate) : 0
+  const answered = answeredQuestionCount(exercises?.state ?? '')
+  const questionGap = Math.max(0, config.requiredQuestions - answered)
+  const studyGap =
+    study && study.curAccumulate < study.maxAccumulate ? config.requiredStudySeconds : 0
+
+  const mockNeeded = Math.min(2, ceilDiv(mockGap, config.mockPointsPerSession))
+  const mobileNeeded = Math.min(2, ceilDiv(mobileGap, config.mobilePointsPerSession))
+  const pointSessions = mockNeeded + mobileNeeded
+
+  const perSessionQuestions = Math.max(1, questionCountHint ?? config.questionsPerSession)
+  const questionSessions = ceilDiv(questionGap, perSessionQuestions)
+  const timeSessions = studyGap > 0 ? ceilDiv(studyGap, config.maxHoldSeconds) : 0
+  const requiredSessions = Math.max(pointSessions, questionSessions, timeSessions)
+  const total = Math.min(config.maxSessions, requiredSessions)
+
+  if (total <= 0) {
+    return null
+  }
+
+  const types: Array<1 | 2> = []
+  for (let index = 0; index < mockNeeded; index += 1) {
+    types.push(1)
+  }
+  for (let index = 0; index < mobileNeeded; index += 1) {
+    types.push(2)
+  }
+
+  while (types.length > total) {
+    const mockCount = types.filter((type) => type === 1).length
+    const mobileCount = types.length - mockCount
+    if (mockCount > mobileCount && mockCount > 1) {
+      types.splice(types.lastIndexOf(1), 1)
+    } else if (mobileCount > 1) {
+      types.splice(types.lastIndexOf(2), 1)
+    } else {
+      types.pop()
+    }
+  }
+
+  while (types.length < total) {
+    const mockCount = types.filter((type) => type === 1).length
+    const mobileCount = types.length - mockCount
+    if (mockGap > 0 && mobileGap > 0) {
+      types.push(mockCount <= mobileCount ? 1 : 2)
+    } else if (mockGap > 0) {
+      types.push(1)
+    } else {
+      types.push(2)
+    }
+  }
+
+  const sessions: PlannedExamSession[] = []
+  let mockIndex = 0
+  let mobileIndex = 0
+  types.forEach((type, index) => {
+    const label = type === 1 ? `模拟${(mockIndex += 1)}` : `手机${(mobileIndex += 1)}`
+    sessions.push({
+      index: index + 1,
+      type,
+      style: type === 1 ? 1 : 0,
+      label
+    })
+  })
+
+  const rawHold = studyGap > 0 ? roundUpToMinute(ceilDiv(studyGap, total)) : 0
+  const holdSeconds =
+    studyGap > 0 ? clamp(rawHold, config.minHoldSeconds, config.maxHoldSeconds) : 0
+  const partial = total < requiredSessions || (studyGap > 0 && total * holdSeconds < studyGap)
+
+  return {
+    sessions,
+    holdSeconds,
+    mockGap,
+    mobileGap,
+    questionGap,
+    studyGap,
+    requiredSessions,
+    partial
+  }
+}
+
+/** 单项任务是否已完成。 */
+export function isTaskComplete(board: TaskBoard, criterion: string): boolean {
+  const item = findItem(board, criterion)
+  return !!item && item.curAccumulate >= item.maxAccumulate
+}
+
+/** 考试类四项是否全部完成。 */
+export function isExamComplete(board: TaskBoard): boolean {
+  for (const criterion of ['MockExam', 'MobileExam', 'MobileExercises', 'StudyTime']) {
+    if (!isTaskComplete(board, criterion)) {
+      return false
+    }
+  }
+
+  return true
+}
+
+/** 用于判断两轮之间是否有增长。 */
+export function examProgressScore(board: TaskBoard): number {
+  const mock = findItem(board, 'MockExam')?.curAccumulate ?? 0
+  const mobile = findItem(board, 'MobileExam')?.curAccumulate ?? 0
+  const study = findItem(board, 'StudyTime')?.curAccumulate ?? 0
+  const answered = answeredQuestionCount(findItem(board, 'MobileExercises')?.state ?? '')
+  return mock + mobile + study + answered
+}
