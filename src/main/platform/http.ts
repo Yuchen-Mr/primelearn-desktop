@@ -39,6 +39,76 @@ class CookieJar {
   }
 }
 
+/** 请求失败分类，用于区分网络问题与平台限流。 */
+export class PlatformRequestError extends Error {
+  readonly code: string
+  readonly status?: number
+  /** 仅“请求肯定没到平台”的错误才允许重试。 */
+  readonly retryable: boolean
+
+  constructor(message: string, details: { code: string; status?: number; retryable: boolean }) {
+    super(message)
+    this.name = 'PlatformRequestError'
+    this.code = details.code
+    this.status = details.status
+    this.retryable = details.retryable
+  }
+}
+
+const FETCH_ERROR_HINTS: Record<string, { hint: string; retryable: boolean }> = {
+  ECONNRESET: { hint: '连接被重置，若发生在连续请求之后，可能是平台限流', retryable: false },
+  UND_ERR_SOCKET: { hint: '连接中断', retryable: false },
+  ETIMEDOUT: { hint: '连接超时', retryable: true },
+  UND_ERR_CONNECT_TIMEOUT: { hint: '建立连接超时', retryable: true },
+  ECONNREFUSED: { hint: '端口拒绝连接', retryable: true },
+  ENOTFOUND: { hint: '域名解析失败', retryable: true },
+  EAI_AGAIN: { hint: 'DNS 暂时不可用', retryable: true },
+  TimeoutError: { hint: '请求超时，平台可能已处理', retryable: false }
+}
+
+/** 从 fetch 错误链里取出最内层的系统错误码（Node 会把 ECONNREFUSED 等包在 cause 里）。 */
+function extractErrorCode(error: unknown): string | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    const record = current as {
+      code?: unknown
+      cause?: unknown
+      errors?: unknown[]
+    }
+    if (typeof record.code === 'string') {
+      return record.code
+    }
+
+    if (Array.isArray(record.errors)) {
+      for (const inner of record.errors) {
+        const innerCode = (inner as { code?: unknown })?.code
+        if (typeof innerCode === 'string') {
+          return innerCode
+        }
+      }
+    }
+
+    current = record.cause
+  }
+
+  return undefined
+}
+
+function describeFetchError(error: unknown, elapsedMs: number): PlatformRequestError {
+  const code = extractErrorCode(error) ?? (error instanceof Error ? error.name : 'UNKNOWN')
+  const mapped = FETCH_ERROR_HINTS[code] ?? {
+    hint: '网络异常（未拿到具体错误码）',
+    retryable: false
+  }
+  const elapsed =
+    elapsedMs < 1000 ? `${elapsedMs}ms 内立即失败` : `${Math.round(elapsedMs / 1000)} 秒后失败`
+
+  return new PlatformRequestError(`网络请求失败（${code}，${elapsed}，${mapped.hint}）`, {
+    code,
+    retryable: mapped.retryable
+  })
+}
+
 /** 平台 HTTP 会话：移动端 UA、不自动跳转、表单编码一次。 */
 export class PlatformHttp {
   private readonly baseUrl: string
@@ -103,20 +173,45 @@ export class PlatformHttp {
       headers.Referer = new URL(options.referer, this.baseUrl + '/').toString()
     }
 
-    const response = await fetch(new URL(path, this.baseUrl + '/'), {
-      method,
-      headers,
-      body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(options.timeoutMs ?? 30_000)
-    })
+    const startedAt = Date.now()
+    let response: Response
+    try {
+      response = await fetch(new URL(path, this.baseUrl + '/'), {
+        method,
+        headers,
+        body,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(options.timeoutMs ?? 30_000)
+      })
+    } catch (error) {
+      throw describeFetchError(error, Date.now() - startedAt)
+    }
 
     this.cookies.store(response.headers)
 
     if (!response.ok) {
-      throw new Error(`接口请求失败（HTTP ${response.status}）：${path}`)
+      throw this.describeHttpError(response, path)
     }
 
     return response.text()
+  }
+
+  private describeHttpError(response: Response, path: string): PlatformRequestError {
+    const { status } = response
+    const retryAfter = response.headers.get('retry-after')
+    const rateLimited = status === 429
+    const hint =
+      status === 429
+        ? '可能触发平台限流'
+        : status === 503
+          ? '平台服务暂不可用'
+          : status === 403
+            ? '拒绝访问，可能被限流或登录态失效'
+            : ''
+
+    return new PlatformRequestError(
+      `接口请求失败（HTTP ${status}${hint ? `，${hint}` : ''}${rateLimited && retryAfter ? `，建议等待 ${retryAfter} 秒` : ''}）：${path}`,
+      { code: `HTTP_${status}`, status, retryable: rateLimited }
+    )
   }
 }

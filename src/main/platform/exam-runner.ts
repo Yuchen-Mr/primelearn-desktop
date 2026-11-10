@@ -31,6 +31,8 @@ export interface ExamRunnerOptions extends ExamRunConfig {
   paperId?: string
   /** 仅用于联调：覆盖计划中的挂机秒数。 */
   holdOverrideSeconds?: number
+  /** 强制单轮场次；用于联调时压缩墙钟时间。 */
+  forcedSessions?: number
   /** 不传时不做持久化。 */
   store?: ExamSessionStore
 }
@@ -173,7 +175,13 @@ export class ExamRunner {
       }
 
       const studySeconds = await this.readStudySeconds()
-      const plan = planExamRound(before, this.options, this.questionCountHint, studySeconds ?? 0)
+      const plan = planExamRound(
+        before,
+        this.options,
+        this.questionCountHint,
+        studySeconds ?? 0,
+        this.options.forcedSessions ?? 0
+      )
       if (!plan) {
         return this.finish(before, rounds)
       }

@@ -9,7 +9,7 @@ import {
   parsePapers,
   parseSettlement
 } from './exam-parsers'
-import { PlatformHttp } from './http'
+import { PlatformHttp, PlatformRequestError } from './http'
 import { createMobileSettlementPayload } from './mobile-settlement'
 import {
   parseCheckIn,
@@ -54,6 +54,7 @@ export interface PlatformCredentials {
 const MAX_CATEGORIES_TO_SCAN = 5
 const MAX_COURSEWARE_TO_SCAN = 10
 const VIDEO_STUDY_SECONDS = 300
+const MAX_CREATE_EXAM_ATTEMPTS = 3
 
 /** 视频学习开放时间：21:00–08:00。 */
 export function isVideoWindowOpen(date = new Date()): boolean {
@@ -362,17 +363,32 @@ export class PlatformClient {
   /** 创建考试；模拟 type=1，手机 type=2。平台组卷较慢，单独放宽超时。 */
   async createExam(paperId: string, type: 1 | 2): Promise<string> {
     const userId = this.requireUserId()
-    const body = await this.http.postForm(
-      '/Home/CreateTempExamOne',
-      {
-        PaperId: paperId,
-        PersonId: userId,
-        IDNumber: '',
-        type: String(type)
-      },
-      { timeoutMs: 90_000 }
-    )
-    return parseCreatedKsmxid(body)
+
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const body = await this.http.postForm(
+          '/Home/CreateTempExamOne',
+          {
+            PaperId: paperId,
+            PersonId: userId,
+            IDNumber: '',
+            type: String(type)
+          },
+          { timeoutMs: 90_000 }
+        )
+        return parseCreatedKsmxid(body)
+      } catch (error) {
+        const retryable = error instanceof PlatformRequestError && error.retryable
+        if (!retryable || attempt >= MAX_CREATE_EXAM_ATTEMPTS) {
+          const message = error instanceof Error ? error.message : String(error)
+          throw new Error(attempt > 1 ? `${message}（已尝试 ${attempt} 次）` : message, {
+            cause: error
+          })
+        }
+
+        await delay(attempt * 5000)
+      }
+    }
   }
 
   /** 进入考试；模拟 style=1，手机 style=0，参数全部 Esdt v2。 */

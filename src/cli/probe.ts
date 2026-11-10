@@ -109,19 +109,23 @@ function printUsage(): void {
   console.log('--apply：真正执行写操作；不加时只读。')
   console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
   console.log(
-    'rounds 可选：--max=2|4|8、--create-gap=120、--submit-gap=120、--review-gap=120、--max-rounds=6、--hold=60、--paper=<试卷ID>、--reset'
+    'rounds 可选：--max=2|4|8、--sessions=8（强制单轮场次）、--create-gap=120、--submit-gap=120、--review-gap=120、--max-rounds=6、--hold=60、--paper=<试卷ID>、--reset'
   )
   console.log('环境变量：PRIMELEARN_BASE_URL、PRIMELEARN_IDCARD、PRIMELEARN_PASSWORD')
 }
 
-function printRoundPlan(plan: ReturnType<typeof planExamRound>): void {
+function printRoundPlan(
+  plan: ReturnType<typeof planExamRound>,
+  perSessionQuestions: number,
+  studyBufferSeconds: number
+): void {
   if (!plan) {
     console.log('考试类任务已完成或无可执行场次。')
     return
   }
 
   console.log(
-    `\n单轮计划：${plan.sessions.length} 场，每场挂机 ${plan.holdSeconds} 秒，缺口（模拟 ${plan.mockGap} / 手机 ${plan.mobileGap} / 题数 ${plan.questionGap} / 时长 ${plan.studyGap} 秒）`
+    `\n单轮计划：${plan.sessions.length} 场，每场挂机 ${plan.holdSeconds} 秒，缺口（模拟 ${plan.mockGap} / 手机 ${plan.mobileGap} / 题数 ${plan.questionGap} / 时长 ${plan.studyGap} 秒，另加 ${studyBufferSeconds} 秒缓冲；题数按 ${perSessionQuestions} 题/场预估）`
   )
   for (const session of plan.sessions) {
     console.log(`- ${session.label}：type=${session.type} style=${session.style}`)
@@ -333,11 +337,19 @@ async function main(): Promise<void> {
 
   if (command === 'rounds') {
     const config = readExamRunConfig(args)
+    const forcedSessions = readNumberOption(args, 'sessions', 0)
+    if (forcedSessions < 0 || forcedSessions > config.maxSessions) {
+      throw new Error(`--sessions 必须在 0–${config.maxSessions} 之间`)
+    }
     const todayStudySeconds = await readTodayStudySeconds(client)
     if (todayStudySeconds !== null) {
       console.log(`今日已学：${formatDuration(todayStudySeconds)}`)
     }
-    printRoundPlan(planExamRound(board, config, undefined, todayStudySeconds ?? 0))
+    printRoundPlan(
+      planExamRound(board, config, undefined, todayStudySeconds ?? 0, forcedSessions),
+      config.questionsPerSession,
+      config.studyBufferSeconds
+    )
 
     if (!apply) {
       console.log('\n只读模式：未创建考试。加 --apply 才会执行轮次循环。')
@@ -365,6 +377,7 @@ async function main(): Promise<void> {
         paperId: readStringOption(args, 'paper'),
         holdOverrideSeconds:
           holdOption === undefined ? undefined : readNumberOption(args, 'hold', 0),
+        forcedSessions: forcedSessions > 0 ? forcedSessions : undefined,
         store
       },
       (message) => console.log(`[轮次] ${message}`)

@@ -15,6 +15,8 @@ export interface ExamRunConfig {
   questionsPerSession: number
   minHoldSeconds: number
   maxHoldSeconds: number
+  /** 时长任务多挂的缓冲秒数；平台要求“超过 2 小时”，刚好 7200 不算。 */
+  studyBufferSeconds: number
 }
 
 export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
@@ -30,7 +32,8 @@ export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
   requiredStudySeconds: 7200,
   questionsPerSession: 100,
   minHoldSeconds: 600,
-  maxHoldSeconds: 5400
+  maxHoldSeconds: 5400,
+  studyBufferSeconds: 120
 }
 
 export interface PlannedExamSession {
@@ -86,7 +89,8 @@ export function planExamRound(
   board: TaskBoard,
   config: ExamRunConfig,
   questionCountHint?: number,
-  todayStudySeconds = 0
+  todayStudySeconds = 0,
+  forcedSessions = 0
 ): ExamRoundPlan | null {
   const mock = findItem(board, 'MockExam')
   const mobile = findItem(board, 'MobileExam')
@@ -110,7 +114,10 @@ export function planExamRound(
   const questionSessions = ceilDiv(questionGap, perSessionQuestions)
   const timeSessions = studyGap > 0 ? ceilDiv(studyGap, config.maxHoldSeconds) : 0
   const requiredSessions = Math.max(pointSessions, questionSessions, timeSessions)
-  const total = Math.min(config.maxSessions, requiredSessions)
+  const total = Math.min(
+    config.maxSessions,
+    Math.max(requiredSessions, Math.max(0, forcedSessions))
+  )
 
   if (total <= 0) {
     return null
@@ -161,7 +168,8 @@ export function planExamRound(
     })
   })
 
-  const rawHold = studyGap > 0 ? roundUpToMinute(ceilDiv(studyGap, total)) : 0
+  const rawHold =
+    studyGap > 0 ? roundUpToMinute(ceilDiv(studyGap + config.studyBufferSeconds, total)) : 0
   const holdSeconds =
     studyGap > 0 ? clamp(rawHold, config.minHoldSeconds, config.maxHoldSeconds) : 0
   const partial = total < requiredSessions || (studyGap > 0 && total * holdSeconds < studyGap)
