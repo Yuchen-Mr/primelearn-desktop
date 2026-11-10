@@ -256,27 +256,32 @@ export class ExamRunner {
 
     await this.openSessions(active, paper ?? null)
 
-    if (active.sessions.length === 0) {
-      const after = await this.client.getTaskBoard()
-      this.state.activeRound = null
-      this.saveState()
-      return {
-        round: active.round,
-        plan: active.plan,
-        opened: 0,
-        sessions: [],
-        before: active.before,
-        after,
-        studySecondsBefore: active.studyBeforeSeconds ?? null,
-        studySecondsAfter: null,
-        questionsBefore: this.boardQuestions(active.before),
-        questionsAfter: this.boardQuestions(after),
-        expectedQuestions: 0,
-        progressed: false
+    const heartbeatTimer = setInterval(() => this.sendHeartbeats(active), 60_000)
+    try {
+      if (active.sessions.length === 0) {
+        const after = await this.client.getTaskBoard()
+        this.state.activeRound = null
+        this.saveState()
+        return {
+          round: active.round,
+          plan: active.plan,
+          opened: 0,
+          sessions: [],
+          before: active.before,
+          after,
+          studySecondsBefore: active.studyBeforeSeconds ?? null,
+          studySecondsAfter: null,
+          questionsBefore: this.boardQuestions(active.before),
+          questionsAfter: this.boardQuestions(after),
+          expectedQuestions: 0,
+          progressed: false
+        }
       }
-    }
 
-    await this.submitAll(active)
+      await this.submitAll(active)
+    } finally {
+      clearInterval(heartbeatTimer)
+    }
 
     const after = await this.client.getTaskBoard()
     const studySecondsAfter = await this.readStudySeconds()
@@ -526,6 +531,19 @@ export class ExamRunner {
   private boardQuestions(board: TaskBoard): number {
     const item = board.items.find((entry) => entry.criterion === 'MobileExercises')
     return answeredQuestionCount(item?.state ?? '')
+  }
+
+  /** 网页版考试期间每 60 秒一次心跳；失败不影响主流程。 */
+  private sendHeartbeats(active: PersistedExamRound): void {
+    for (const session of active.sessions) {
+      if (session.stage !== 'opened') {
+        continue
+      }
+
+      void this.client.heartbeatExam(session.ksmxid, session.type).catch(() => {
+        // 心跳失败不阻断考试流程
+      })
+    }
   }
 
   /** 该场次对应的积分任务是否已满；已满时补交不会再产生积分。 */

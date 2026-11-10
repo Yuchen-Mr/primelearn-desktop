@@ -454,6 +454,11 @@ export class PlatformClient {
     return parseAchievements(body)
   }
 
+  /** 考试心跳；网页版考试期间每 60 秒调用一次，用于服务端记录有效答题。 */
+  async heartbeatExam(ksmxid: string, type: 1 | 2): Promise<void> {
+    await this.http.postForm(type === 2 ? '/Home/ExamClockOne' : '/Home/ExamClockMobil', { ksmxid })
+  }
+
   /** 读取最近积分流水。 */
   async getRecentAccumulate(rows = 20, page = 1): Promise<AccumulateRecord[]> {
     const userId = this.requireUserId()
