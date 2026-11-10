@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { DailyOrchestrator } from '../main/automation/daily-orchestrator'
+import { DailyRunStore } from '../main/automation/daily-run-store'
 import { PlatformClient, isVideoWindowOpen } from '../main/platform/client'
 import {
   DEFAULT_EXAM_RUN_CONFIG,
@@ -18,6 +20,7 @@ const COMMANDS = new Set([
   'mock',
   'mobile',
   'rounds',
+  'daily',
   'checkin',
   'knowledge',
   'video',
@@ -104,12 +107,15 @@ async function runTask(action: () => Promise<TaskOutcome>): Promise<void> {
 function printUsage(): void {
   console.log('用法：npm run probe -- <command> [--apply]')
   console.log(
-    '命令：login | board | papers | study | mock | mobile | rounds | checkin | knowledge | video | all'
+    '命令：login | board | papers | study | mock | mobile | rounds | daily | checkin | knowledge | video | all'
   )
   console.log('--apply：真正执行写操作；不加时只读。')
   console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
   console.log(
     'rounds 可选：--max=2|4|8、--sessions=8（强制单轮场次）、--create-gap=120、--submit-gap=120、--review-gap=120、--max-rounds=6、--hold=60、--paper=<试卷ID>、--reset'
+  )
+  console.log(
+    'daily 执行完整编排（视频→知识→考试→签到），支持 rounds 的全部参数，另加 --checkin-delay=300（秒）、--checkin-retries=5'
   )
   console.log('环境变量：PRIMELEARN_BASE_URL、PRIMELEARN_IDCARD、PRIMELEARN_PASSWORD')
 }
@@ -393,6 +399,11 @@ async function main(): Promise<void> {
           `学习时长：${formatDuration(roundResult.studySecondsBefore)} → ${formatDuration(roundResult.studySecondsAfter)}（+${roundResult.studySecondsAfter - roundResult.studySecondsBefore} 秒）`
         )
       }
+      const questionDelta = roundResult.questionsAfter - roundResult.questionsBefore
+      const missed = roundResult.expectedQuestions - questionDelta
+      console.log(
+        `题数：${roundResult.questionsBefore} → ${roundResult.questionsAfter}（+${questionDelta}，期望 ${roundResult.expectedQuestions}${missed > 0 ? `，平台少记 ${missed} 题` : ''}）`
+      )
       for (const session of roundResult.sessions) {
         console.log(
           `- ${session.label}（${session.ksmxid}）：交卷${session.submitSuccess ? '成功' : '失败'}，积分 ${session.points}，补交 ${session.repaired} 次，${session.message}`
@@ -407,6 +418,76 @@ async function main(): Promise<void> {
 
     printBoard(result.board)
     console.log(result.complete ? '\n考试类任务已完成。' : '\n考试类任务未完成。')
+    return
+  }
+
+  if (command === 'daily') {
+    if (!apply) {
+      console.log('\n只读模式：加 --apply 才会执行每日编排。')
+      return
+    }
+
+    const config = readExamRunConfig(args)
+    const forcedSessions = readNumberOption(args, 'sessions', 0)
+    if (forcedSessions < 0 || forcedSessions > config.maxSessions) {
+      throw new Error(`--sessions 必须在 0–${config.maxSessions} 之间`)
+    }
+    const holdOption = readStringOption(args, 'hold')
+    const dataDir = process.env.PRIMELEARN_DATA_DIR?.trim() || 'data'
+    const accountKey = login.userId
+    const dailyStore = new DailyRunStore(
+      resolve(dataDir, 'daily-runs', `${storeFileKey(accountKey)}.json`)
+    )
+    const examStore = new ExamSessionStore(
+      resolve(dataDir, 'exam-runs', `${storeFileKey(accountKey)}.json`)
+    )
+    if (args.includes('--reset')) {
+      dailyStore.clear()
+      examStore.clear()
+      console.log('已清除本地每日与考试状态。')
+    }
+
+    const orchestrator = new DailyOrchestrator(
+      client,
+      {
+        accountKey,
+        store: dailyStore,
+        examStore,
+        examOptions: {
+          ...config,
+          paperId: readStringOption(args, 'paper'),
+          holdOverrideSeconds:
+            holdOption === undefined ? undefined : readNumberOption(args, 'hold', 0),
+          forcedSessions: forcedSessions > 0 ? forcedSessions : undefined
+        },
+        checkinRetries: readNumberOption(args, 'checkin-retries', 5),
+        checkinRetryDelayMs: readNumberOption(args, 'checkin-delay', 300) * 1000,
+        skipLogin: true
+      },
+      (message) => console.log(`[每日] ${message}`)
+    )
+    const result = await orchestrator.run()
+
+    const phaseLabels: Record<string, string> = {
+      video: '视频学习',
+      knowledge: '知识学习',
+      exams: '考试',
+      checkin: '签到'
+    }
+    const statusLabels: Record<string, string> = {
+      completed: '完成',
+      skipped: '跳过',
+      failed: '失败',
+      blocked: '阻塞',
+      pending: '待执行'
+    }
+
+    console.log('\n每日编排结果：')
+    for (const phase of result.phases) {
+      console.log(`- ${phaseLabels[phase.phase]}：${statusLabels[phase.status]}，${phase.message}`)
+    }
+    printBoard(result.board)
+    console.log(result.complete ? '\n今日 7 项任务全部完成。' : '\n今日任务未完成。')
     return
   }
 

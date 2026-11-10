@@ -134,7 +134,7 @@ export class PlatformClient {
     return parseSignInInfo(body)
   }
 
-  /** 签到；题数不足时返回 blocked，不调用签到接口。 */
+  /** 签到；直接调平台接口，题数不足等限制由平台判定。 */
   async checkIn(board?: TaskBoard): Promise<TaskOutcome> {
     const userId = this.requireUserId()
     const currentBoard = board ?? (await this.getTaskBoard())
@@ -148,22 +148,20 @@ export class PlatformClient {
       return { task: '签到', status: 'skipped', message: '今日已签到' }
     }
 
-    if (info.todayQuestionCount < 50) {
-      return {
-        task: '签到',
-        status: 'blocked',
-        message: `今日题数 ${info.todayQuestionCount}，签到要求至少 50 题`
-      }
-    }
-
     const body = await this.http.get(
       `/ArchiveManger/D_PersonAccumulate/CheckInOne?pid=${this.encryptedParam(userId)}`
     )
     const result = parseCheckIn(body)
+
+    if (result.success) {
+      return { task: '签到', status: 'completed', message: result.message || '签到成功' }
+    }
+
+    const blockedByQuestions = /练习|题数|题后/.test(result.message)
     return {
       task: '签到',
-      status: result.success ? 'completed' : 'failed',
-      message: result.message || (result.success ? '签到成功' : '签到失败')
+      status: blockedByQuestions ? 'blocked' : 'failed',
+      message: result.message || '签到失败'
     }
   }
 

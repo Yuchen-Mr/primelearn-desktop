@@ -1,5 +1,6 @@
 import type { PlatformClient } from './client'
 import {
+  answeredQuestionCount,
   DEFAULT_EXAM_RUN_CONFIG,
   examProgressScore,
   isExamComplete,
@@ -61,6 +62,11 @@ export interface RoundRunResult {
   /** 本轮开始/结束时的今日学习秒数；读不到时为 null。 */
   studySecondsBefore: number | null
   studySecondsAfter: number | null
+  /** 本轮开始/结束时的手机练习已答题数。 */
+  questionsBefore: number
+  questionsAfter: number
+  /** 本轮所有场次题数之和；与实际增量不一致说明平台漏记。 */
+  expectedQuestions: number
   progressed: boolean
 }
 
@@ -263,6 +269,9 @@ export class ExamRunner {
         after,
         studySecondsBefore: active.studyBeforeSeconds ?? null,
         studySecondsAfter: null,
+        questionsBefore: this.boardQuestions(active.before),
+        questionsAfter: this.boardQuestions(after),
+        expectedQuestions: 0,
         progressed: false
       }
     }
@@ -276,9 +285,23 @@ export class ExamRunner {
       active.studyBeforeSeconds != null &&
       studySecondsAfter > active.studyBeforeSeconds
 
+    const questionsBefore = this.boardQuestions(active.before)
+    const questionsAfter = this.boardQuestions(after)
+    const expectedQuestions = active.sessions.reduce(
+      (sum, session) => sum + session.questionCount,
+      0
+    )
+    const missedQuestions = expectedQuestions - (questionsAfter - questionsBefore)
+
     if (studySecondsAfter !== null && active.studyBeforeSeconds != null) {
       this.onProgress?.(
         `第 ${active.round} 轮学习时长：${active.studyBeforeSeconds} → ${studySecondsAfter} 秒（+${studySecondsAfter - active.studyBeforeSeconds}）`
+      )
+    }
+
+    if (missedQuestions > 0) {
+      this.onProgress?.(
+        `平台题数少记 ${missedQuestions} 题（期望 ${expectedQuestions}，实际 ${questionsAfter - questionsBefore}），下一轮会补场次`
       )
     }
 
@@ -291,6 +314,9 @@ export class ExamRunner {
       after,
       studySecondsBefore: active.studyBeforeSeconds ?? null,
       studySecondsAfter,
+      questionsBefore,
+      questionsAfter,
+      expectedQuestions,
       progressed: examProgressScore(after) > examProgressScore(active.before) || studyProgressed
     }
 
@@ -494,6 +520,12 @@ export class ExamRunner {
     } catch {
       return null
     }
+  }
+
+  /** 任务板「手机练习已答 N 题」。 */
+  private boardQuestions(board: TaskBoard): number {
+    const item = board.items.find((entry) => entry.criterion === 'MobileExercises')
+    return answeredQuestionCount(item?.state ?? '')
   }
 
   /** 该场次对应的积分任务是否已满；已满时补交不会再产生积分。 */

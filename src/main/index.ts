@@ -1,10 +1,48 @@
 import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
+import { existsSync, readFileSync } from 'node:fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { DailyOrchestrator, isDayComplete } from './automation/daily-orchestrator'
+import { DailyRunStore } from './automation/daily-run-store'
+import { DailyScheduler } from './automation/daily-scheduler'
+import { PlatformClient } from './platform/client'
+import { ExamSessionStore, storeFileKey } from './platform/exam-session-store'
 
-function createWindow(): void {
-  // Create the browser window.
+let scheduler: DailyScheduler | null = null
+
+/** 开发环境读取项目根目录 .env；已存在的环境变量优先。 */
+function loadDevEnv(): void {
+  if (!is.dev) {
+    return
+  }
+
+  const envPath = join(app.getAppPath(), '.env')
+  if (!existsSync(envPath)) {
+    return
+  }
+
+  const content = readFileSync(envPath, 'utf8').replace(/^\uFEFF/, '')
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue
+    }
+
+    const separator = trimmed.indexOf('=')
+    if (separator <= 0) {
+      continue
+    }
+
+    const key = trimmed.slice(0, separator).trim()
+    const value = trimmed.slice(separator + 1).trim()
+    if (process.env[key] === undefined) {
+      process.env[key] = value
+    }
+  }
+}
+
+function createWindow(): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 900,
     height: 670,
@@ -26,49 +64,95 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  // HMR for renderer base on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
+  // HMR for renderer base on electron-vite usage
+  // see https://github.com/alex8088/electron-vite
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
+
+  return mainWindow
+}
+
+/** 账号存储未接入前，先用环境变量启动单账号的无人值守调度。 */
+function createDailyScheduler(mainWindow: BrowserWindow): DailyScheduler | null {
+  loadDevEnv()
+
+  const baseUrl = process.env.PRIMELEARN_BASE_URL?.trim()
+  const idCard = process.env.PRIMELEARN_IDCARD?.trim()
+  const password = process.env.PRIMELEARN_PASSWORD?.trim()
+  if (!baseUrl || !idCard || !password) {
+    console.log('[调度] 未配置 PRIMELEARN_* 环境变量，跳过无人值守调度')
+    return null
+  }
+
+  const client = new PlatformClient({ baseUrl, idCard, password })
+  const dataDir = process.env.PRIMELEARN_DATA_DIR?.trim() || join(app.getPath('userData'), 'data')
+  const send = (message: string): void => {
+    console.log(`[每日] ${message}`)
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('daily:event', message)
+    }
+  }
+
+  const dailyScheduler = new DailyScheduler({
+    isComplete: async () => {
+      await client.login()
+      return isDayComplete(await client.getTaskBoard())
+    },
+    run: async () => {
+      const { login } = await client.login()
+      const accountKey = login.userId
+      const orchestrator = new DailyOrchestrator(
+        client,
+        {
+          accountKey,
+          store: new DailyRunStore(join(dataDir, 'daily-runs', `${storeFileKey(accountKey)}.json`)),
+          examStore: new ExamSessionStore(
+            join(dataDir, 'exam-runs', `${storeFileKey(accountKey)}.json`)
+          ),
+          examOptions: { maxSessions: 8 },
+          skipLogin: true
+        },
+        send
+      )
+      await orchestrator.run()
+    },
+    onLog: send
+  })
+
+  dailyScheduler.start()
+  return dailyScheduler
 }
 
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
-// Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
-  // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
 
-  // Default open or close DevTools by F12 in development
-  // and ignore CommandOrControl + R in production.
-  // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // IPC test
   ipcMain.on('ping', () => console.log('pong'))
 
-  createWindow()
+  const mainWindow = createWindow()
+  scheduler = createDailyScheduler(mainWindow)
 
   app.on('activate', function () {
-    // On macOS it's common to re-create a window in the app when the
-    // dock icon is clicked and there are no other windows open.
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
   })
 })
 
-// Quit when all windows are closed, except on macOS. There, it's common
-// for applications and their menu bar to stay active until the user quits
-// explicitly with Cmd + Q.
+app.on('before-quit', () => {
+  scheduler?.stop()
+})
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
 })
-
-// In this file you can include the rest of your app's specific main process
-// code. You can also put them in separate files and require them here.
