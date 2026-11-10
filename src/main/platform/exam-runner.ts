@@ -123,6 +123,8 @@ export class ExamRunner {
   private readonly store?: ExamSessionStore
   private state: PersistedExamRun
   private questionCountHint?: number
+  /** 心跳提示「时间到 / 已收卷」的场次，需要立即交卷。 */
+  private readonly forcedSubmissions = new Set<string>()
 
   constructor(
     client: PlatformClient,
@@ -254,10 +256,10 @@ export class ExamRunner {
       }
     }
 
-    await this.openSessions(active, paper ?? null)
-
     const heartbeatTimer = setInterval(() => this.sendHeartbeats(active), 60_000)
     try {
+      await this.openSessions(active, paper ?? null)
+
       if (active.sessions.length === 0) {
         const after = await this.client.getTaskBoard()
         this.state.activeRound = null
@@ -415,7 +417,7 @@ export class ExamRunner {
         active.lastSubmitAt + this.options.submitGapSeconds * 1000,
         active.reviewFinishedAt
       )
-      await waitUntil(earliest)
+      await this.waitForSubmit(earliest, session.ksmxid)
 
       this.onProgress?.(`交卷：${session.label}`)
       const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
@@ -423,7 +425,10 @@ export class ExamRunner {
       session.submitAt = active.lastSubmitAt
       session.submitSuccess = submit.success
 
-      if (!submit.success) {
+      const forced = this.forcedSubmissions.has(session.ksmxid)
+      this.forcedSubmissions.delete(session.ksmxid)
+
+      if (!submit.success && !forced) {
         session.stage = 'verified'
         session.verifiedAt = active.lastSubmitAt
         session.message = `交卷失败：${submit.message || '平台未返回原因'}`
@@ -431,12 +436,25 @@ export class ExamRunner {
         return
       }
 
+      if (!submit.success) {
+        this.onProgress?.(
+          `${session.label} 交卷失败（${submit.message || '平台未返回原因'}），继续尝试结算`
+        )
+      }
+
       session.stage = 'submitted'
       this.saveState()
     }
 
     if (session.stage === 'submitted') {
-      session.settlement = await this.settle(session)
+      try {
+        session.settlement = await this.settle(session)
+      } catch (error) {
+        session.settlement = null
+        this.onProgress?.(
+          `结算失败：${session.label}，${error instanceof Error ? error.message : String(error)}`
+        )
+      }
       session.settledAt = Date.now()
       session.stage = 'settled'
       this.onProgress?.(`结算：${session.label}`)
@@ -533,16 +551,33 @@ export class ExamRunner {
     return answeredQuestionCount(item?.state ?? '')
   }
 
-  /** 网页版考试期间每 60 秒一次心跳；失败不影响主流程。 */
+  /** 网页版考试期间每 60 秒一次心跳；提示时间到/已收卷时提前交卷。 */
   private sendHeartbeats(active: PersistedExamRound): void {
     for (const session of active.sessions) {
       if (session.stage !== 'opened') {
         continue
       }
 
-      void this.client.heartbeatExam(session.ksmxid, session.type).catch(() => {
-        // 心跳失败不阻断考试流程
-      })
+      void this.client
+        .heartbeatExam(session.ksmxid, session.type)
+        .then((body) => {
+          if (!/时间到|已收卷/.test(body) || this.forcedSubmissions.has(session.ksmxid)) {
+            return
+          }
+
+          this.forcedSubmissions.add(session.ksmxid)
+          this.onProgress?.(`${session.label} 平台提示「${body.trim().slice(0, 20)}」，提前交卷`)
+        })
+        .catch(() => {
+          // 心跳失败不阻断考试流程
+        })
+    }
+  }
+
+  /** 等待到交卷时间；若心跳提示需要立即交卷则提前返回。 */
+  private async waitForSubmit(timestamp: number, ksmxid: string): Promise<void> {
+    while (Date.now() < timestamp && !this.forcedSubmissions.has(ksmxid)) {
+      await delay(Math.min(2_000, Math.max(200, timestamp - Date.now())))
     }
   }
 
