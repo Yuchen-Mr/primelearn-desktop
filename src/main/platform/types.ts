@@ -17,6 +17,7 @@ export interface FirstIndexInfo {
 export interface TaskItem {
   criterion: string
   name: string
+  rule: string
   accumulate: number
   maxAccumulate: number
   curAccumulate: number
@@ -124,6 +125,15 @@ export interface ExamAchievement {
   startTime: string
   endTime: string
   mark: number
+}
+
+/** 学习统计中的个人学习时长汇总。 */
+export interface StudyTimeStat {
+  personName: string
+  rank: number
+  totalSeconds: number
+  todaySeconds: number
+  questionCount: number
 }
 
 /** 考试结算结果。 */

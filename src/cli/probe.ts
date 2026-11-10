@@ -14,6 +14,7 @@ const COMMANDS = new Set([
   'login',
   'board',
   'papers',
+  'study',
   'mock',
   'mobile',
   'rounds',
@@ -76,6 +77,9 @@ function printBoard(board: TaskBoard): void {
     const name = item.name || item.criterion
     const state = item.state ? `（${item.state}）` : ''
     console.log(`- ${name}：${item.curAccumulate}/${item.maxAccumulate}${state}`)
+    if (item.rule) {
+      console.log(`  规则：${item.rule}`)
+    }
   }
 }
 
@@ -100,7 +104,7 @@ async function runTask(action: () => Promise<TaskOutcome>): Promise<void> {
 function printUsage(): void {
   console.log('用法：npm run probe -- <command> [--apply]')
   console.log(
-    '命令：login | board | papers | mock | mobile | rounds | checkin | knowledge | video | all'
+    '命令：login | board | papers | study | mock | mobile | rounds | checkin | knowledge | video | all'
   )
   console.log('--apply：真正执行写操作；不加时只读。')
   console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
@@ -124,6 +128,23 @@ function printRoundPlan(plan: ReturnType<typeof planExamRound>): void {
   }
   if (plan.partial) {
     console.log('提示：单轮上限不足，需要后续轮次继续补齐。')
+  }
+}
+
+/** 秒数格式化为「X小时Y分Z秒」。 */
+function formatDuration(seconds: number): string {
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const rest = seconds % 60
+  return hours > 0 ? `${hours}小时${minutes}分${rest}秒` : `${minutes}分${rest}秒`
+}
+
+/** 读取今日学习秒数；失败时返回 null，不阻塞考试。 */
+async function readTodayStudySeconds(client: PlatformClient): Promise<number | null> {
+  try {
+    return (await client.getStudyTimeStat()).todaySeconds
+  } catch {
+    return null
   }
 }
 
@@ -252,6 +273,14 @@ async function main(): Promise<void> {
     return
   }
 
+  if (command === 'study') {
+    const stat = await client.getStudyTimeStat()
+    console.log(
+      `\n学习时长：总共 ${formatDuration(stat.totalSeconds)}，今日 ${formatDuration(stat.todaySeconds)}，练习题数 ${stat.questionCount}，排名 ${stat.rank}`
+    )
+    return
+  }
+
   const board = await client.getTaskBoard()
   printBoard(board)
 
@@ -304,7 +333,11 @@ async function main(): Promise<void> {
 
   if (command === 'rounds') {
     const config = readExamRunConfig(args)
-    printRoundPlan(planExamRound(board, config))
+    const todayStudySeconds = await readTodayStudySeconds(client)
+    if (todayStudySeconds !== null) {
+      console.log(`今日已学：${formatDuration(todayStudySeconds)}`)
+    }
+    printRoundPlan(planExamRound(board, config, undefined, todayStudySeconds ?? 0))
 
     if (!apply) {
       console.log('\n只读模式：未创建考试。加 --apply 才会执行轮次循环。')
@@ -342,6 +375,11 @@ async function main(): Promise<void> {
       console.log(
         `\n第 ${roundResult.round} 轮：开考 ${roundResult.opened} 场，${roundResult.progressed ? '任务板有增长' : '任务板无增长'}`
       )
+      if (roundResult.studySecondsBefore !== null && roundResult.studySecondsAfter !== null) {
+        console.log(
+          `学习时长：${formatDuration(roundResult.studySecondsBefore)} → ${formatDuration(roundResult.studySecondsAfter)}（+${roundResult.studySecondsAfter - roundResult.studySecondsBefore} 秒）`
+        )
+      }
       for (const session of roundResult.sessions) {
         console.log(
           `- ${session.label}（${session.ksmxid}）：交卷${session.submitSuccess ? '成功' : '失败'}，积分 ${session.points}，补交 ${session.repaired} 次，${session.message}`

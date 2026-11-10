@@ -80,11 +80,13 @@ function clamp(value: number, min: number, max: number): number {
 /**
  * 按任务板缺口计算单轮场次。
  * 2/4/8 是单轮上限，实际场次由积分、题数、时长缺口共同决定。
+ * todayStudySeconds 来自学习统计的今日秒数，用来算真实的时长缺口。
  */
 export function planExamRound(
   board: TaskBoard,
   config: ExamRunConfig,
-  questionCountHint?: number
+  questionCountHint?: number,
+  todayStudySeconds = 0
 ): ExamRoundPlan | null {
   const mock = findItem(board, 'MockExam')
   const mobile = findItem(board, 'MobileExam')
@@ -96,7 +98,9 @@ export function planExamRound(
   const answered = answeredQuestionCount(exercises?.state ?? '')
   const questionGap = Math.max(0, config.requiredQuestions - answered)
   const studyGap =
-    study && study.curAccumulate < study.maxAccumulate ? config.requiredStudySeconds : 0
+    study && study.curAccumulate < study.maxAccumulate
+      ? Math.max(0, config.requiredStudySeconds - Math.max(0, todayStudySeconds))
+      : 0
 
   const mockNeeded = Math.min(2, ceilDiv(mockGap, config.mockPointsPerSession))
   const mobileNeeded = Math.min(2, ceilDiv(mobileGap, config.mobilePointsPerSession))

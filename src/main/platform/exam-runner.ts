@@ -56,6 +56,9 @@ export interface RoundRunResult {
   sessions: SessionRunResult[]
   before: TaskBoard
   after: TaskBoard
+  /** 本轮开始/结束时的今日学习秒数；读不到时为 null。 */
+  studySecondsBefore: number | null
+  studySecondsAfter: number | null
   progressed: boolean
 }
 
@@ -169,15 +172,17 @@ export class ExamRunner {
         return { rounds, board: before, complete: true }
       }
 
-      const plan = planExamRound(before, this.options, this.questionCountHint)
+      const studySeconds = await this.readStudySeconds()
+      const plan = planExamRound(before, this.options, this.questionCountHint, studySeconds ?? 0)
       if (!plan) {
         return this.finish(before, rounds)
       }
 
       this.onProgress?.(
-        `第 ${round} 轮：${plan.sessions.length} 场，每场挂机 ${this.options.holdOverrideSeconds ?? plan.holdSeconds} 秒`
+        `第 ${round} 轮：${plan.sessions.length} 场，每场挂机 ${this.options.holdOverrideSeconds ?? plan.holdSeconds} 秒` +
+          (studySeconds === null ? '，未读到今日学习时长' : `，今日已学 ${studySeconds} 秒`)
       )
-      const result = await this.startRound(round, plan, before)
+      const result = await this.startRound(round, plan, before, studySeconds)
       rounds.push(result)
 
       if (result.progressed) {
@@ -198,7 +203,8 @@ export class ExamRunner {
   private async startRound(
     round: number,
     plan: ExamRoundPlan,
-    before: TaskBoard
+    before: TaskBoard,
+    studySeconds: number | null
   ): Promise<RoundRunResult> {
     const paper = await this.resolvePaper(this.options.paperId)
     if (!paper) {
@@ -212,7 +218,8 @@ export class ExamRunner {
       before,
       sessions: [],
       lastSubmitAt: 0,
-      reviewFinishedAt: 0
+      reviewFinishedAt: 0,
+      studyBeforeSeconds: studySeconds
     }
     this.state.activeRound = active
     this.saveState()
@@ -246,6 +253,8 @@ export class ExamRunner {
         sessions: [],
         before: active.before,
         after,
+        studySecondsBefore: active.studyBeforeSeconds ?? null,
+        studySecondsAfter: null,
         progressed: false
       }
     }
@@ -253,6 +262,18 @@ export class ExamRunner {
     await this.submitAll(active)
 
     const after = await this.client.getTaskBoard()
+    const studySecondsAfter = await this.readStudySeconds()
+    const studyProgressed =
+      studySecondsAfter !== null &&
+      active.studyBeforeSeconds != null &&
+      studySecondsAfter > active.studyBeforeSeconds
+
+    if (studySecondsAfter !== null && active.studyBeforeSeconds != null) {
+      this.onProgress?.(
+        `第 ${active.round} 轮学习时长：${active.studyBeforeSeconds} → ${studySecondsAfter} 秒（+${studySecondsAfter - active.studyBeforeSeconds}）`
+      )
+    }
+
     const result: RoundRunResult = {
       round: active.round,
       plan: active.plan,
@@ -260,7 +281,9 @@ export class ExamRunner {
       sessions: active.sessions.map(toSessionResult),
       before: active.before,
       after,
-      progressed: examProgressScore(after) > examProgressScore(active.before)
+      studySecondsBefore: active.studyBeforeSeconds ?? null,
+      studySecondsAfter,
+      progressed: examProgressScore(after) > examProgressScore(active.before) || studyProgressed
     }
 
     this.state.activeRound = null
@@ -453,6 +476,16 @@ export class ExamRunner {
     return session.type === 2
       ? this.client.settleMobileExam(session.ksmxid, session.rsaPublicKeyXml)
       : this.client.settleMockExam(session.ksmxid)
+  }
+
+  /** 今日学习秒数；接口不可用时返回 null。 */
+  private async readStudySeconds(): Promise<number | null> {
+    try {
+      const stat = await this.client.getStudyTimeStat()
+      return stat.todaySeconds
+    } catch {
+      return null
+    }
   }
 
   /** 该场次对应的积分任务是否已满；已满时补交不会再产生积分。 */

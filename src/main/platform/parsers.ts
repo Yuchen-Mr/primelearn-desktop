@@ -9,6 +9,7 @@ import type {
   LoginResult,
   OperationResult,
   SignInInfo,
+  StudyTimeStat,
   TaskBoard,
   TaskItem
 } from './types'
@@ -121,6 +122,30 @@ export function parseOperation(text: string): OperationResult {
   }
 }
 
+/**
+ * 解析学习时长排行里的个人汇总。
+ * message 格式：姓名|排名|总秒数|今日秒数|练习题数。
+ */
+export function parseStudyTimeStat(text: string): StudyTimeStat {
+  const root = parseJson(text, '学习时长')
+  if (root.success !== undefined && !isSuccessValue(root.success)) {
+    throw new Error(readMessage(root) || '学习时长请求失败')
+  }
+
+  const parts = splitPipe(readMessage(root))
+  if (parts.length < 5) {
+    throw new Error('学习时长响应缺少个人汇总')
+  }
+
+  return {
+    personName: parts[0] ?? '',
+    rank: Number.parseInt(parts[1] ?? '', 10) || 0,
+    totalSeconds: Number.parseInt(parts[2] ?? '', 10) || 0,
+    todaySeconds: Number.parseInt(parts[3] ?? '', 10) || 0,
+    questionCount: Number.parseInt(parts[4] ?? '', 10) || 0
+  }
+}
+
 function findValue(record: JsonRecord, keys: string[]): unknown {
   for (const key of keys) {
     if (key in record) {
@@ -171,6 +196,7 @@ export function parseTaskBoard(text: string): TaskBoard {
   const items: TaskItem[] = data.map((record) => ({
     criterion: readString(record, ['Criterion', 'criterion']),
     name: readString(record, ['AccumulateName', 'accumulateName']),
+    rule: readString(record, ['AccumulateRule', 'accumulateRule']),
     accumulate: readNumber(record, ['Accumulate', 'accumulate']),
     maxAccumulate: readNumber(record, ['MaxAccumulate', 'maxAccumulate']),
     curAccumulate: readNumber(record, ['CurAccumulate', 'curAccumulate']),

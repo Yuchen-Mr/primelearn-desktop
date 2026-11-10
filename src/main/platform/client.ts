@@ -22,6 +22,7 @@ import {
   parseLogin,
   parseOperation,
   parseSignInInfo,
+  parseStudyTimeStat,
   parseTaskBoard
 } from './parsers'
 import type {
@@ -39,6 +40,7 @@ import type {
   KnowledgeCategory,
   LoginResult,
   SignInInfo,
+  StudyTimeStat,
   TaskBoard,
   TaskOutcome
 } from './types'
@@ -57,6 +59,21 @@ const VIDEO_STUDY_SECONDS = 300
 export function isVideoWindowOpen(date = new Date()): boolean {
   const hour = date.getHours()
   return hour >= 21 || hour < 8
+}
+
+function formatDate(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+/** 本周一至周日，平台学习时长排行要求的日期范围。 */
+function currentWeekRange(): { begin: string; end: string } {
+  const now = new Date()
+  const weekday = (now.getDay() + 6) % 7
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - weekday)
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6)
+  return { begin: formatDate(monday), end: formatDate(sunday) }
 }
 
 /** 平台协议最小闭环：登录、任务板、签到、知识、视频。 */
@@ -430,6 +447,24 @@ export class PlatformClient {
       `/ArchiveManger/D_PersonAccumulate/GetMyAccumulateListOne?rows=${rows}&page=${page}&pid=${this.encryptedParam(userId)}`
     )
     return parseAccumulateRecords(body)
+  }
+
+  /** 读取学习统计里的个人学习时长；type=1 本单位，type=0 集团。 */
+  async getStudyTimeStat(type: 0 | 1 = 1): Promise<StudyTimeStat> {
+    const userId = this.requireUserId()
+    const { begin, end } = currentWeekRange()
+    const body = await this.http.postForm(
+      '/ArchiveManger/D_PersonStudyLog/GetStudyTimeRankingListOne',
+      {
+        pid: this.encrypt(userId),
+        type: String(type),
+        page: '1',
+        rows: '10',
+        begin,
+        end
+      }
+    )
+    return parseStudyTimeStat(body)
   }
 
   /** 单账号模拟考试完整链路（type=1/style=1）。 */

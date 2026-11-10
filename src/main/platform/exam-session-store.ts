@@ -39,6 +39,8 @@ export interface PersistedExamRound {
   sessions: PersistedExamSession[]
   lastSubmitAt: number
   reviewFinishedAt: number
+  /** 本轮开始时的今日学习秒数；旧状态文件没有该字段。 */
+  studyBeforeSeconds?: number | null
 }
 
 /** 单账号当天的考试运行状态。 */
