@@ -10,6 +10,7 @@ import {
   type ExamRunConfig,
   type PlannedExamSession
 } from './exam-planner'
+import type { ExamRuntimeDto } from '../../shared/ipc'
 import { buildExamAnswer } from './exam-parsers'
 import {
   todayKey,
@@ -34,8 +35,14 @@ export interface ExamRunnerOptions extends ExamRunConfig {
   holdOverrideSeconds?: number
   /** 强制单轮场次；用于联调时压缩墙钟时间。 */
   forcedSessions?: number
+  /** 距零点不足多少分钟就停止开新场，默认 5 分钟。 */
+  stopBeforeMidnightMinutes?: number
   /** 不传时不做持久化。 */
   store?: ExamSessionStore
+  /** 本轮/场次运行状态变化；传 null 表示本轮结束。 */
+  onState?: (state: ExamRuntimeDto | null) => void
+  /** 停止指令；只在轮次之间与开考之前生效。 */
+  signal?: AbortSignal
 }
 
 export interface SessionRunResult {
@@ -88,6 +95,11 @@ function delay(milliseconds: number): Promise<void> {
   })
 }
 
+/** 会话 ID 脱敏：保留前 6 位与后 4 位。 */
+function maskKsmxid(value: string): string {
+  return value.length <= 10 ? value : `${value.slice(0, 6)}••••${value.slice(-4)}`
+}
+
 async function waitUntil(timestamp: number): Promise<void> {
   const remaining = timestamp - Date.now()
   if (remaining > 0) {
@@ -125,6 +137,10 @@ export class ExamRunner {
   private questionCountHint?: number
   /** 心跳提示「时间到 / 已收卷」的场次，需要立即交卷。 */
   private readonly forcedSubmissions = new Set<string>()
+  /** 正在处理的场次与预计交卷时间，仅用于界面展示。 */
+  private activeSession: PersistedExamSession | null = null
+  private nextSubmitAt: number | null = null
+  private paperName = ''
 
   constructor(
     client: PlatformClient,
@@ -145,6 +161,53 @@ export class ExamRunner {
     }
   }
 
+  /** 推送本轮运行状态给界面；没有活动轮次时推送 null。 */
+  private emitRuntime(): void {
+    const onState = this.options.onState
+    if (!onState) {
+      return
+    }
+
+    const round = this.state.activeRound
+    if (!round) {
+      onState(null)
+      return
+    }
+
+    const session = this.activeSession
+    onState({
+      round: round.round,
+      paperName: this.paperName,
+      bankName: this.client.getBankName(),
+      holdSeconds: this.options.holdOverrideSeconds ?? round.plan.holdSeconds,
+      sessionCount: round.plan.sessions.length,
+      currentIndex: session ? round.sessions.indexOf(session) + 1 : 0,
+      currentLabel: session?.label ?? '',
+      currentType: session?.type ?? 1,
+      currentStage: session?.stage ?? '',
+      questionCount: session?.questionCount ?? 0,
+      ksmxidMasked: session ? maskKsmxid(session.ksmxid) : '',
+      nextSubmitAt: this.nextSubmitAt,
+      sessions: round.sessions.map((item) => ({
+        label: item.label,
+        type: item.type,
+        stage: item.stage,
+        questionCount: item.questionCount,
+        points: item.points,
+        message: item.message
+      }))
+    })
+  }
+
+  /** 收尾当前轮并清空界面状态。 */
+  private clearRound(): void {
+    this.state.activeRound = null
+    this.activeSession = null
+    this.nextSubmitAt = null
+    this.saveState()
+    this.emitRuntime()
+  }
+
   async run(): Promise<ExamLoopResult> {
     this.state = this.loadState()
     const rounds: RoundRunResult[] = []
@@ -158,7 +221,7 @@ export class ExamRunner {
 
       const board = await this.client.getTaskBoard()
       if (isExamComplete(board)) {
-        this.state.activeRound = null
+        this.clearRound()
         this.state.complete = true
         this.saveState()
         return { rounds, board, complete: true }
@@ -176,10 +239,27 @@ export class ExamRunner {
     for (let round = firstRound; round <= this.options.maxRounds; round += 1) {
       const before = await this.client.getTaskBoard()
       if (isExamComplete(before)) {
-        this.state.activeRound = null
+        this.clearRound()
         this.state.complete = true
         this.saveState()
         return { rounds, board: before, complete: true }
+      }
+
+      if (todayKey() !== this.state.dateKey) {
+        this.onProgress?.('已跨天，停止开新场，交给新一天重新规划')
+        return this.finish(before, rounds)
+      }
+
+      if (this.shouldStopOpening()) {
+        this.onProgress?.(
+          `距零点不足 ${this.options.stopBeforeMidnightMinutes ?? 5} 分钟，不再开新场`
+        )
+        return this.finish(before, rounds)
+      }
+
+      if (this.options.signal?.aborted) {
+        this.onProgress?.('已停止，不再开新轮')
+        return this.finish(before, rounds)
       }
 
       const studySeconds = await this.readStudySeconds()
@@ -207,7 +287,7 @@ export class ExamRunner {
         noProgress += 1
       }
 
-      if (noProgress >= 2) {
+      if (this.options.stopWhenNoProgress && noProgress >= 2) {
         this.onProgress?.('连续两轮任务板无增长，停止考试循环。')
         break
       }
@@ -238,7 +318,11 @@ export class ExamRunner {
       studyBeforeSeconds: studySeconds
     }
     this.state.activeRound = active
+    this.paperName = paper.paperName
+    this.activeSession = null
+    this.nextSubmitAt = null
     this.saveState()
+    this.emitRuntime()
 
     return this.completeRound(active, paper)
   }
@@ -255,6 +339,10 @@ export class ExamRunner {
         this.onProgress?.('未找到可考试卷，跳过剩余开考')
       }
     }
+    if (paper) {
+      this.paperName = paper.paperName
+    }
+    this.emitRuntime()
 
     const heartbeatTimer = setInterval(() => this.sendHeartbeats(active), 60_000)
     try {
@@ -262,8 +350,7 @@ export class ExamRunner {
 
       if (active.sessions.length === 0) {
         const after = await this.client.getTaskBoard()
-        this.state.activeRound = null
-        this.saveState()
+        this.clearRound()
         return {
           round: active.round,
           plan: active.plan,
@@ -328,7 +415,10 @@ export class ExamRunner {
     }
 
     this.state.activeRound = null
+    this.activeSession = null
+    this.nextSubmitAt = null
     this.saveState()
+    this.emitRuntime()
     return result
   }
 
@@ -339,6 +429,16 @@ export class ExamRunner {
       const item = active.plan.sessions[index]
       if (active.sessions.some((session) => session.label === item.label)) {
         continue
+      }
+
+      if (this.options.signal?.aborted) {
+        this.onProgress?.('已停止，跳过剩余开考')
+        break
+      }
+
+      if (this.shouldStopOpening() || todayKey() !== this.state.dateKey) {
+        this.onProgress?.('临近零点或已跨天，跳过剩余开考')
+        break
       }
 
       if (lastActionAt > 0) {
@@ -385,6 +485,7 @@ export class ExamRunner {
         })
         lastActionAt = Date.now()
         this.saveState()
+        this.emitRuntime()
       } catch (error) {
         lastActionAt = Date.now()
         this.onProgress?.(
@@ -417,7 +518,11 @@ export class ExamRunner {
         active.lastSubmitAt + this.options.submitGapSeconds * 1000,
         active.reviewFinishedAt
       )
+      this.activeSession = session
+      this.nextSubmitAt = earliest
+      this.emitRuntime()
       await this.waitForSubmit(earliest, session.ksmxid)
+      this.nextSubmitAt = null
 
       this.onProgress?.(`交卷：${session.label}`)
       const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
@@ -432,7 +537,9 @@ export class ExamRunner {
         session.stage = 'verified'
         session.verifiedAt = active.lastSubmitAt
         session.message = `交卷失败：${submit.message || '平台未返回原因'}`
+        this.activeSession = null
         this.saveState()
+        this.emitRuntime()
         return
       }
 
@@ -444,6 +551,7 @@ export class ExamRunner {
 
       session.stage = 'submitted'
       this.saveState()
+      this.emitRuntime()
     }
 
     if (session.stage === 'submitted') {
@@ -459,6 +567,7 @@ export class ExamRunner {
       session.stage = 'settled'
       this.onProgress?.(`结算：${session.label}`)
       this.saveState()
+      this.emitRuntime()
     }
 
     if (session.stage === 'settled') {
@@ -490,10 +599,12 @@ export class ExamRunner {
 
         session.stage = 'submitted'
         this.saveState()
+        this.emitRuntime()
         session.settlement = await this.settle(session)
         session.settledAt = Date.now()
         session.stage = 'settled'
         this.saveState()
+        this.emitRuntime()
 
         await waitUntil(session.settledAt + this.options.reviewGapSeconds * 1000)
         verification = await this.verify(session)
@@ -512,7 +623,11 @@ export class ExamRunner {
       session.stage = 'verified'
       session.verifiedAt = Date.now()
       active.reviewFinishedAt = session.verifiedAt
+      this.activeSession = null
+      this.nextSubmitAt = null
+      this.onProgress?.(`${session.label} 复核：${session.message}`)
       this.saveState()
+      this.emitRuntime()
     }
   }
 
@@ -526,7 +641,13 @@ export class ExamRunner {
       return papers[0]
     }
 
-    return papers.find((item) => item.paperId === paperId) ?? null
+    const matched = papers.find((item) => item.paperId === paperId)
+    if (matched) {
+      return matched
+    }
+
+    this.onProgress?.(`预设试卷不在当前可考卷中，回退到「${papers[0].paperName}」`)
+    return papers[0]
   }
 
   private settle(session: PersistedExamSession): Promise<ExamSettlementResult> {
@@ -549,6 +670,13 @@ export class ExamRunner {
   private boardQuestions(board: TaskBoard): number {
     const item = board.items.find((entry) => entry.criterion === 'MobileExercises')
     return answeredQuestionCount(item?.state ?? '')
+  }
+
+  /** 距下一个零点不足 N 分钟时不再开新场。 */
+  private shouldStopOpening(): boolean {
+    const now = new Date()
+    const minutes = now.getHours() * 60 + now.getMinutes()
+    return 24 * 60 - minutes <= (this.options.stopBeforeMidnightMinutes ?? 5)
   }
 
   /** 网页版考试期间每 60 秒一次心跳；提示时间到/已收卷时提前交卷。 */
@@ -653,7 +781,7 @@ export class ExamRunner {
 
   private finish(board: TaskBoard, rounds: RoundRunResult[]): ExamLoopResult {
     const complete = isExamComplete(board)
-    this.state.activeRound = null
+    this.clearRound()
     this.state.complete = complete
     this.saveState()
     return { rounds, board, complete }

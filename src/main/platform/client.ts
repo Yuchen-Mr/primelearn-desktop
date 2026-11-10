@@ -1,5 +1,12 @@
 import { EsdtV2Cipher } from './esdt-v2'
 import {
+  parseCurrentExamBank,
+  parseExamBanks,
+  parseExamStyles,
+  parseExamUnits,
+  parseExamYears
+} from './bank-parsers'
+import {
   buildExamAnswer,
   parseAccumulateRecords,
   parseAchievements,
@@ -10,6 +17,7 @@ import {
   parseSettlement
 } from './exam-parsers'
 import { PlatformHttp, PlatformRequestError } from './http'
+import type { ExamBankDto, ExamStyleDto, ExamUnitDto, ExamYearDto } from '../../shared/ipc'
 import { createMobileSettlementPayload } from './mobile-settlement'
 import {
   parseCheckIn,
@@ -56,6 +64,12 @@ const MAX_COURSEWARE_TO_SCAN = 10
 const VIDEO_STUDY_SECONDS = 300
 const MAX_CREATE_EXAM_ATTEMPTS = 3
 
+/** 每次读取任务板后的快照；供界面展示进度。 */
+export interface TaskBoardSnapshot {
+  board: TaskBoard
+  todayPoints: number | null
+}
+
 /** 视频学习开放时间：21:00–08:00。 */
 export function isVideoWindowOpen(date = new Date()): boolean {
   const hour = date.getHours()
@@ -85,11 +99,17 @@ export class PlatformClient {
   private readonly password: string
   private loginResult: LoginResult | null = null
   private firstIndex: FirstIndexInfo | null = null
+  private boardObserver: ((snapshot: TaskBoardSnapshot) => void) | null = null
 
   constructor(credentials: PlatformCredentials) {
     this.http = new PlatformHttp(credentials.baseUrl)
     this.idCard = credentials.idCard
     this.password = credentials.password
+  }
+
+  /** 注册任务板快照回调；用于把最新进度落盘给界面。 */
+  setBoardObserver(observer: (snapshot: TaskBoardSnapshot) => void): void {
+    this.boardObserver = observer
   }
 
   /** 登录并读取首页信息。 */
@@ -116,13 +136,40 @@ export class PlatformClient {
     return { login, firstIndex }
   }
 
+  /** 当前题库名称；登录信息未读取时为空串。 */
+  getBankName(): string {
+    return this.firstIndex?.bankName ?? ''
+  }
+
+  /** 当前题库 GUID；登录信息未读取时为空串。 */
+  getExamTypeId(): string {
+    return this.firstIndex?.examTypeId ?? ''
+  }
+
   /** 读取今日任务板。 */
   async getTaskBoard(): Promise<TaskBoard> {
     const userId = this.requireUserId()
     const body = await this.http.get(
       `/AccumulateManger/S_Accumulate/GetPersonTodayAccumulateOne?pid=${this.encryptedParam(userId)}`
     )
-    return parseTaskBoard(body)
+    const board = parseTaskBoard(body)
+
+    try {
+      this.boardObserver?.({ board, todayPoints: this.firstIndex?.todayPoints ?? null })
+    } catch (error) {
+      console.warn('[进度] 保存任务板快照失败', error)
+    }
+
+    return board
+  }
+
+  /** 重新读取首页信息；用于刷新今日积分。 */
+  async refreshFirstIndex(): Promise<FirstIndexInfo> {
+    const userId = this.requireUserId()
+    const body = await this.http.postForm('/PersonWap/FirstIndexOne', { pid: userId })
+    const firstIndex = parseFirstIndex(body)
+    this.firstIndex = firstIndex
+    return firstIndex
   }
 
   /** 读取签到页信息。 */
@@ -344,18 +391,88 @@ export class PlatformClient {
     return fallback
   }
 
-  /** 查询当前题库下可开考的试卷。 */
-  async getPapers(): Promise<ExamPaper[]> {
+  /** 查询可开考试卷；不传题库 ID 时用平台当前题库。 */
+  async getPapers(examTypeId?: string): Promise<ExamPaper[]> {
     const userId = this.requireUserId()
-    const examTypeId = this.firstIndex?.examTypeId ?? ''
-    if (!examTypeId) {
-      throw new Error('未读取到当前题库 ID，无法查询试卷')
+    const bankId = examTypeId?.trim() || this.firstIndex?.examTypeId || ''
+    if (!bankId) {
+      throw new Error('未读取到题库 ID，无法查询试卷')
     }
 
     const body = await this.http.get(
-      `/ExamManger/P_Paper/SelectCanRunListOne?rows=20&page=1&pid=${encodeURIComponent(userId)}&examtypeid=${encodeURIComponent(examTypeId)}`
+      `/ExamManger/P_Paper/SelectCanRunListOne?rows=20&page=1&pid=${encodeURIComponent(userId)}&examtypeid=${encodeURIComponent(bankId)}`
     )
     return parsePapers(body)
+  }
+
+  /** 选题库：可选单位列表（页面内联 vData.Units）。 */
+  async getExamUnits(): Promise<ExamUnitDto[]> {
+    const userId = this.requireUserId()
+    const html = await this.http.get(
+      `/PersonWap/SelectExamType?pid=${encodeURIComponent(userId)}&style=0`,
+      { ajax: false }
+    )
+    return parseExamUnits(html)
+  }
+
+  /** 选题库：单位下的一级分类。 */
+  async getExamStyles(unitId: string): Promise<ExamStyleDto[]> {
+    const body = await this.http.postForm('/ExamManger/P_ExamTypeStyle/GetAllTypeEx', {
+      pid: this.encrypt(this.requireUserId()),
+      unitid: this.encrypt(unitId)
+    })
+    return parseExamStyles(body)
+  }
+
+  /** 选题库：分类下的年份。 */
+  async getExamYears(
+    unitIds: string,
+    styleId: number,
+    departmentId: string
+  ): Promise<ExamYearDto[]> {
+    const body = await this.http.postForm('/ExamManger/P_ExamTypeStyle/GetAllChildTypeEx', {
+      Style: this.encrypt(String(styleId)),
+      Code: this.encrypt('0008'),
+      DepartmentId: this.encrypt(departmentId || '1'),
+      unitids: this.encrypt(unitIds)
+    })
+    return parseExamYears(body)
+  }
+
+  /** 选题库：年份下的题库列表（Year/Style 必须明文）。 */
+  async getExamBanks(
+    unitIds: string,
+    styleId: number,
+    year: string,
+    departmentId: string
+  ): Promise<ExamBankDto[]> {
+    const body = await this.http.postForm('/ExamManger/P_ExamType/GetExamTypeListExOne', {
+      Year: year,
+      Style: String(styleId),
+      page: '1',
+      rows: '50',
+      DepartmentId: this.encrypt(departmentId || '1'),
+      unitids: this.encrypt(unitIds),
+      cname: this.encrypt('')
+    })
+    return parseExamBanks(body)
+  }
+
+  /** 保存题库（写入账号当前学习题库）。 */
+  async saveExamBank(examTypeId: string): Promise<{ success: boolean; message: string }> {
+    const body = await this.http.postForm('/ArchiveManger/D_PersonManager/SaveExamTypeIdsOne', {
+      pid: this.encrypt(this.requireUserId()),
+      ExamTypeIds: this.encrypt(examTypeId)
+    })
+    return parseOperation(body)
+  }
+
+  /** 读取当前正在学习的题库/试卷。 */
+  async getCurrentExamBank(): Promise<{ type: string; name: string }> {
+    const body = await this.http.postForm('/ArchiveManger/D_Person/GetCurExamTypeOne', {
+      pid: this.encrypt(this.requireUserId())
+    })
+    return parseCurrentExamBank(body)
   }
 
   /** 创建考试；模拟 type=1，手机 type=2。平台组卷较慢，单独放宽超时。 */

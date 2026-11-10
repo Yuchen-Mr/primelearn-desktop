@@ -1,12 +1,27 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
-import type { AccountApi } from '../shared/ipc'
+import type {
+  AccountApi,
+  AccountRuntimeDto,
+  DailyLogDto,
+  IpcResult,
+  SchedulerApi,
+  SchedulerStatusDto,
+  SettingsApi
+} from '../shared/ipc'
 
 declare global {
   interface Window {
     electron: ElectronAPI
     api: {
       accounts: AccountApi
-      onDailyEvent: (callback: (message: string) => void) => () => void
+      settings: SettingsApi
+      scheduler: SchedulerApi
+      logs: {
+        list: () => Promise<IpcResult<DailyLogDto[]>>
+      }
+      onDailyEvent: (callback: (entry: DailyLogDto) => void) => () => void
+      onRuntimeEvent: (callback: (state: AccountRuntimeDto) => void) => () => void
+      onSchedulerState: (callback: (status: SchedulerStatusDto) => void) => () => void
     }
   }
 }

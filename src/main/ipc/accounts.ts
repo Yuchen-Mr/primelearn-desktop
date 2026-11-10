@@ -1,12 +1,18 @@
 import { ipcMain } from 'electron'
+import { join } from 'node:path'
 import {
   ACCOUNT_CHANNELS,
   type AccountDto,
+  type AccountProgressDto,
+  type AccountRuntimeDto,
   type AccountVerifyResult,
   type AddAccountInput,
   type IpcResult
 } from '../../shared/ipc'
+import type { RuntimeRegistry } from '../automation/runtime-registry'
 import { PlatformClient } from '../platform/client'
+import { storeFileKey, todayKey } from '../platform/exam-session-store'
+import { ProgressStore } from '../platform/progress-store'
 import type { AccountStore } from '../storage/account-store'
 
 function success<T>(data: T): IpcResult<T> {
@@ -25,9 +31,55 @@ function isValidIdCard(value: string): boolean {
   return /^\d{15}$/.test(value) || /^\d{17}[\dXx]$/.test(value)
 }
 
+/** 读取今天各账号的任务进度快照；没有当天快照的账号不返回。 */
+function readProgress(accounts: AccountStore, dataDir: string): AccountProgressDto[] {
+  const dateKey = todayKey()
+  const result: AccountProgressDto[] = []
+
+  for (const account of accounts.list()) {
+    if (!account.userId) {
+      continue
+    }
+
+    const snapshot = new ProgressStore(
+      join(dataDir, 'progress', `${storeFileKey(account.userId)}.json`)
+    ).load()
+    if (!snapshot || snapshot.accountKey !== account.userId || snapshot.dateKey !== dateKey) {
+      continue
+    }
+
+    result.push({
+      accountId: account.id,
+      dateKey: snapshot.dateKey,
+      updatedAt: snapshot.updatedAt,
+      todayPoints: snapshot.todayPoints,
+      tasks: snapshot.tasks.map((task) => ({
+        criterion: task.criterion,
+        name: task.name,
+        cur: task.curAccumulate,
+        max: task.maxAccumulate,
+        state: task.state
+      }))
+    })
+  }
+
+  return result
+}
+
 /** 注册账号管理 IPC；只传摘要，明文凭据不出主进程。 */
-export function registerAccountIpc(accounts: AccountStore, baseUrl: string): void {
+export function registerAccountIpc(
+  accounts: AccountStore,
+  baseUrl: string,
+  dataDir: string,
+  runtime: RuntimeRegistry
+): void {
   ipcMain.handle(ACCOUNT_CHANNELS.list, () => success(accounts.list()))
+
+  ipcMain.handle(ACCOUNT_CHANNELS.progress, () => success(readProgress(accounts, dataDir)))
+
+  ipcMain.handle(ACCOUNT_CHANNELS.runtime, (): IpcResult<AccountRuntimeDto[]> =>
+    success(runtime.list())
+  )
 
   ipcMain.handle(
     ACCOUNT_CHANNELS.add,

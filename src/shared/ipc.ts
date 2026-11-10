@@ -39,6 +39,199 @@ export interface AccountVerifyResult {
   userId: string
 }
 
+/** 平台任务板单项进度。 */
+export interface TaskProgressItemDto {
+  criterion: string
+  name: string
+  cur: number
+  max: number
+  state: string
+}
+
+/** 单账号今日任务进度；来自最近一次平台任务板快照。 */
+export interface AccountProgressDto {
+  accountId: string
+  dateKey: string
+  updatedAt: number
+  /** 今日积分；尚未读取到时为 null。 */
+  todayPoints: number | null
+  tasks: TaskProgressItemDto[]
+}
+
+/** 运行步骤状态。 */
+export type RuntimeStepStatus = 'pending' | 'active' | 'done' | 'skipped' | 'blocked' | 'failed'
+
+/** 运行阶段步骤，用于右侧详情与状态胶囊。 */
+export interface RuntimeStepDto {
+  key: string
+  label: string
+  status: RuntimeStepStatus
+  message: string
+}
+
+/** 单场考试运行信息。 */
+export interface RuntimeSessionDto {
+  label: string
+  type: 1 | 2
+  stage: 'opened' | 'submitted' | 'settled' | 'verified'
+  questionCount: number
+  points: number
+  message: string
+}
+
+/** 当前考试轮次运行信息。 */
+export interface ExamRuntimeDto {
+  round: number
+  paperName: string
+  bankName: string
+  holdSeconds: number
+  sessionCount: number
+  /** 当前场次序号，从 1 开始；没有正在处理的场次为 0。 */
+  currentIndex: number
+  currentLabel: string
+  currentType: 1 | 2
+  currentStage: '' | 'opened' | 'submitted' | 'settled' | 'verified'
+  questionCount: number
+  ksmxidMasked: string
+  /** 下一场预计交卷时间；界面据此本地倒计时。 */
+  nextSubmitAt: number | null
+  sessions: RuntimeSessionDto[]
+}
+
+/** 单账号运行状态；由主进程推送。 */
+export interface AccountRuntimeDto {
+  accountId: string
+  dateKey: string
+  status: 'idle' | 'running' | 'completed' | 'failed'
+  /** 当前阶段：login / video / knowledge / exams / checkin / done。 */
+  phase: string
+  message: string
+  updatedAt: number
+  steps: RuntimeStepDto[]
+  exam: ExamRuntimeDto | null
+}
+
+/** 运行计划设置；保存后对全部账号生效。 */
+export interface ExamSettingsDto {
+  /** 单轮最多并行场次。 */
+  maxSessions: 2 | 4 | 8
+  createGapMinutes: number
+  submitGapMinutes: number
+  reviewGapMinutes: number
+  maxRounds: number
+  maxRepairAttempts: number
+  requiredQuestions: number
+  /** 目标练习时长（分钟），平台要求超过 2 小时。 */
+  requiredStudyMinutes: number
+  /** 连续两轮任务板无增长时是否自动停止。 */
+  stopWhenNoProgress: boolean
+  /** 预设题库 ID；空串表示沿用平台当前题库。 */
+  bankId: string
+  bankName: string
+  /** 预设试卷 ID；空串表示自动使用第一份可考卷。 */
+  paperId: string
+  paperName: string
+}
+
+/** 题库链路：可选单位。 */
+export interface ExamUnitDto {
+  unitId: string
+  name: string
+}
+
+/** 题库链路：一级分类。 */
+export interface ExamStyleDto {
+  styleId: number
+  name: string
+  /** 该分类所属部门/单位，后续年份与题库查询要用它。 */
+  departmentId: string
+}
+
+/** 题库链路：年份。 */
+export interface ExamYearDto {
+  year: string
+  name: string
+}
+
+/** 题库链路：题库。 */
+export interface ExamBankDto {
+  examTypeId: string
+  name: string
+  questionCount: number
+}
+
+/** 题库目录入口：账号、平台当前题库与单位列表。 */
+export interface BankCatalogDto {
+  accountName: string
+  currentBankId: string
+  currentBankName: string
+  units: ExamUnitDto[]
+}
+
+/** 可考卷。 */
+export interface ExamPaperDto {
+  paperId: string
+  paperName: string
+  totalScore: number
+  passingGrade: number
+}
+
+/** 从平台读取的题库与试卷信息；用第一个启用账号读取。 */
+export interface PaperPresetInfoDto {
+  accountName: string
+  bankName: string
+  papers: ExamPaperDto[]
+}
+
+/** 调度运行状态。 */
+export interface SchedulerStatusDto {
+  /** 未配置平台地址时为 false，界面禁用开始/停止。 */
+  available: boolean
+  running: boolean
+  paused: boolean
+}
+
+/** 运行日志等级。 */
+export type LogLevel = 'info' | 'warn' | 'error'
+
+/** 一条运行日志；同时用于落盘与实时推送。 */
+export interface DailyLogDto {
+  at: number
+  level: LogLevel
+  /** 账号名；系统级日志为空串。 */
+  account: string
+  message: string
+}
+
+/** 设置读写 API。 */
+export interface SettingsApi {
+  get(): Promise<IpcResult<ExamSettingsDto>>
+  save(input: ExamSettingsDto): Promise<IpcResult<ExamSettingsDto>>
+  /** 用第一个启用账号读取可考卷；传题库 ID 时按该题库查。 */
+  papers(bankId?: string): Promise<IpcResult<PaperPresetInfoDto>>
+  /** 题库链路：读取单位列表与平台当前题库。 */
+  bankUnits(): Promise<IpcResult<BankCatalogDto>>
+  bankStyles(unitId: string): Promise<IpcResult<ExamStyleDto[]>>
+  bankYears(
+    unitId: string,
+    styleId: number,
+    departmentId: string
+  ): Promise<IpcResult<ExamYearDto[]>>
+  bankList(
+    unitId: string,
+    styleId: number,
+    year: string,
+    departmentId: string
+  ): Promise<IpcResult<ExamBankDto[]>>
+}
+
+/** 手动开始/停止调度 API。 */
+export interface SchedulerApi {
+  status(): Promise<IpcResult<SchedulerStatusDto>>
+  start(): Promise<IpcResult<SchedulerStatusDto>>
+  stop(): Promise<IpcResult<SchedulerStatusDto>>
+}
+
 /** 渲染层可用的账号 API。 */
 export interface AccountApi {
   list(): Promise<IpcResult<AccountDto[]>>
@@ -47,6 +240,8 @@ export interface AccountApi {
   remove(id: string): Promise<IpcResult<{ removed: boolean }>>
   updatePassword(id: string, password: string): Promise<IpcResult<AccountDto>>
   verify(id: string): Promise<IpcResult<AccountVerifyResult>>
+  progress(): Promise<IpcResult<AccountProgressDto[]>>
+  runtime(): Promise<IpcResult<AccountRuntimeDto[]>>
 }
 
 export const ACCOUNT_CHANNELS = {
@@ -55,5 +250,33 @@ export const ACCOUNT_CHANNELS = {
   setEnabled: 'accounts:setEnabled',
   remove: 'accounts:remove',
   updatePassword: 'accounts:updatePassword',
-  verify: 'accounts:verify'
+  verify: 'accounts:verify',
+  progress: 'accounts:progress',
+  runtime: 'accounts:runtime'
+} as const
+
+/** 主进程推送的单账号运行状态事件。 */
+export const RUNTIME_CHANNEL = 'daily:runtime'
+
+export const SETTINGS_CHANNELS = {
+  get: 'settings:get',
+  save: 'settings:save',
+  papers: 'settings:papers',
+  bankUnits: 'settings:bankUnits',
+  bankStyles: 'settings:bankStyles',
+  bankYears: 'settings:bankYears',
+  bankList: 'settings:bankList'
+} as const
+
+export const SCHEDULER_CHANNELS = {
+  status: 'scheduler:status',
+  start: 'scheduler:start',
+  stop: 'scheduler:stop'
+} as const
+
+/** 主进程推送的调度状态事件。 */
+export const SCHEDULER_STATE_CHANNEL = 'scheduler:state'
+
+export const LOGS_CHANNELS = {
+  list: 'logs:list'
 } as const

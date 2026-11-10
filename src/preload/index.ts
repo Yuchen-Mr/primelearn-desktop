@@ -1,6 +1,27 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
-import { ACCOUNT_CHANNELS, type AccountApi, type AddAccountInput } from '../shared/ipc'
+import {
+  ACCOUNT_CHANNELS,
+  LOGS_CHANNELS,
+  RUNTIME_CHANNEL,
+  SCHEDULER_CHANNELS,
+  SCHEDULER_STATE_CHANNEL,
+  SETTINGS_CHANNELS,
+  type AccountApi,
+  type AccountRuntimeDto,
+  type AddAccountInput,
+  type BankCatalogDto,
+  type DailyLogDto,
+  type ExamBankDto,
+  type ExamSettingsDto,
+  type ExamStyleDto,
+  type ExamYearDto,
+  type IpcResult,
+  type PaperPresetInfoDto,
+  type SchedulerApi,
+  type SchedulerStatusDto,
+  type SettingsApi
+} from '../shared/ipc'
 
 const accounts: AccountApi = {
   list: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.list),
@@ -10,21 +31,82 @@ const accounts: AccountApi = {
   remove: (id: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.remove, id),
   updatePassword: (id: string, password: string) =>
     ipcRenderer.invoke(ACCOUNT_CHANNELS.updatePassword, id, password),
-  verify: (id: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.verify, id)
+  verify: (id: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.verify, id),
+  progress: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.progress),
+  runtime: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.runtime)
+}
+
+const settings: SettingsApi = {
+  get: () => ipcRenderer.invoke(SETTINGS_CHANNELS.get),
+  save: (input: ExamSettingsDto) => ipcRenderer.invoke(SETTINGS_CHANNELS.save, input),
+  papers: (bankId?: string): Promise<IpcResult<PaperPresetInfoDto>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.papers, bankId),
+  bankUnits: (): Promise<IpcResult<BankCatalogDto>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.bankUnits),
+  bankStyles: (unitId: string): Promise<IpcResult<ExamStyleDto[]>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.bankStyles, unitId),
+  bankYears: (
+    unitId: string,
+    styleId: number,
+    departmentId: string
+  ): Promise<IpcResult<ExamYearDto[]>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.bankYears, unitId, styleId, departmentId),
+  bankList: (
+    unitId: string,
+    styleId: number,
+    year: string,
+    departmentId: string
+  ): Promise<IpcResult<ExamBankDto[]>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.bankList, unitId, styleId, year, departmentId)
+}
+
+const scheduler: SchedulerApi = {
+  status: () => ipcRenderer.invoke(SCHEDULER_CHANNELS.status),
+  start: () => ipcRenderer.invoke(SCHEDULER_CHANNELS.start),
+  stop: () => ipcRenderer.invoke(SCHEDULER_CHANNELS.stop)
+}
+
+const logs = {
+  list: (): Promise<IpcResult<DailyLogDto[]>> => ipcRenderer.invoke(LOGS_CHANNELS.list)
 }
 
 // Custom APIs for renderer
 const api = {
   accounts,
+  settings,
+  scheduler,
+  logs,
   /** 订阅无人值守调度事件；返回取消订阅函数。 */
-  onDailyEvent: (callback: (message: string) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, message: string): void => {
-      callback(message)
+  onDailyEvent: (callback: (entry: DailyLogDto) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, entry: DailyLogDto): void => {
+      callback(entry)
     }
 
     ipcRenderer.on('daily:event', listener)
     return () => {
       ipcRenderer.removeListener('daily:event', listener)
+    }
+  },
+  /** 订阅单账号运行状态；返回取消订阅函数。 */
+  onRuntimeEvent: (callback: (state: AccountRuntimeDto) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: AccountRuntimeDto): void => {
+      callback(state)
+    }
+
+    ipcRenderer.on(RUNTIME_CHANNEL, listener)
+    return () => {
+      ipcRenderer.removeListener(RUNTIME_CHANNEL, listener)
+    }
+  },
+  /** 订阅调度开始/停止状态；返回取消订阅函数。 */
+  onSchedulerState: (callback: (status: SchedulerStatusDto) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: SchedulerStatusDto): void => {
+      callback(status)
+    }
+
+    ipcRenderer.on(SCHEDULER_STATE_CHANNEL, listener)
+    return () => {
+      ipcRenderer.removeListener(SCHEDULER_STATE_CHANNEL, listener)
     }
   }
 }

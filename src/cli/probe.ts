@@ -112,7 +112,7 @@ function printUsage(): void {
   console.log('--apply：真正执行写操作；不加时只读。')
   console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
   console.log(
-    'rounds 可选：--max=2|4|8、--sessions=8（强制单轮场次）、--create-gap=120、--submit-gap=120、--review-gap=120、--max-rounds=6、--hold=60、--paper=<试卷ID>、--reset'
+    'rounds 可选：--max=2|4|8、--sessions=8（强制单轮场次）、--create-gap=120、--submit-gap=120、--review-gap=120、--max-rounds=6、--hold=60、--midnight-guard=5、--paper=<试卷ID>、--reset'
   )
   console.log(
     'daily 执行完整编排（视频→知识→考试→签到），支持 rounds 的全部参数，另加 --checkin-delay=300（秒）、--checkin-retries=5'
@@ -384,6 +384,7 @@ async function main(): Promise<void> {
         holdOverrideSeconds:
           holdOption === undefined ? undefined : readNumberOption(args, 'hold', 0),
         forcedSessions: forcedSessions > 0 ? forcedSessions : undefined,
+        stopBeforeMidnightMinutes: readNumberOption(args, 'midnight-guard', 5),
         store
       },
       (message) => console.log(`[轮次] ${message}`)
@@ -458,7 +459,8 @@ async function main(): Promise<void> {
           paperId: readStringOption(args, 'paper'),
           holdOverrideSeconds:
             holdOption === undefined ? undefined : readNumberOption(args, 'hold', 0),
-          forcedSessions: forcedSessions > 0 ? forcedSessions : undefined
+          forcedSessions: forcedSessions > 0 ? forcedSessions : undefined,
+          stopBeforeMidnightMinutes: readNumberOption(args, 'midnight-guard', 5)
         },
         checkinRetries: readNumberOption(args, 'checkin-retries', 5),
         checkinRetryDelayMs: readNumberOption(args, 'checkin-delay', 300) * 1000,

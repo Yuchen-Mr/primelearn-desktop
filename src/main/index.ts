@@ -6,21 +6,42 @@ import icon from '../../resources/icon.png?asset'
 import { DailyOrchestrator } from './automation/daily-orchestrator'
 import { DailyRunStore } from './automation/daily-run-store'
 import { DailyScheduler } from './automation/daily-scheduler'
+import { RuntimeRegistry } from './automation/runtime-registry'
 import { registerAccountIpc } from './ipc/accounts'
+import { registerLogsIpc } from './ipc/logs'
+import { registerSettingsIpc, type BankReader } from './ipc/settings'
+import { ensureExamBank } from './platform/bank-switch'
+import {
+  RUNTIME_CHANNEL,
+  SCHEDULER_STATE_CHANNEL,
+  type DailyLogDto,
+  type PaperPresetInfoDto
+} from '../shared/ipc'
+import { classifyLogLevel, RunLogStore } from './logging/run-log-store'
 import { PlatformClient } from './platform/client'
 import { ExamSessionStore, storeFileKey, todayKey } from './platform/exam-session-store'
+import { ProgressStore, createProgressSnapshot } from './platform/progress-store'
 import { AccountStore, type SecretCipher } from './storage/account-store'
+import { SettingsStore } from './storage/settings-store'
 
 let scheduler: DailyScheduler | null = null
 
-/** 开发环境读取项目根目录 .env；已存在的环境变量优先。 */
-function loadDevEnv(): void {
-  if (!is.dev) {
-    return
+/** 联调参数：按需覆盖挂机秒数/场次/签到重试，不设置时用默认值。 */
+function envNumber(name: string, fallback?: number): number | undefined {
+  const raw = process.env[name]?.trim()
+  if (!raw) {
+    return fallback
   }
 
-  const envPath = join(app.getAppPath(), '.env')
-  if (!existsSync(envPath)) {
+  const value = Number(raw)
+  return Number.isFinite(value) && value >= 0 ? value : fallback
+}
+
+/** 开发环境读取项目根目录 .env；已存在的环境变量优先。 */
+function loadDevEnv(): void {
+  const candidates = [join(app.getAppPath(), '.env'), join(process.cwd(), '.env')]
+  const envPath = candidates.find((path) => existsSync(path))
+  if (!envPath) {
     return
   }
 
@@ -46,8 +67,10 @@ function loadDevEnv(): void {
 
 function createWindow(): BrowserWindow {
   const mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
+    width: 1180,
+    height: 720,
+    minWidth: 1180,
+    minHeight: 620,
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -82,23 +105,50 @@ function createDailyScheduler(
   mainWindow: BrowserWindow,
   accounts: AccountStore,
   baseUrl: string,
-  dataDir: string
+  dataDir: string,
+  runtime: RuntimeRegistry,
+  settings: SettingsStore,
+  logStore: RunLogStore
 ): DailyScheduler | null {
   if (!baseUrl) {
     console.log('[调度] 未配置 PRIMELEARN_BASE_URL，跳过无人值守调度')
     return null
   }
 
-  const send = (message: string): void => {
-    console.log(`[每日] ${message}`)
+  const send = (message: string, account = ''): void => {
+    console.log(`[每日]${account ? `[${account}]` : ''} ${message}`)
+    const entry: DailyLogDto = {
+      at: Date.now(),
+      level: classifyLogLevel(message),
+      account,
+      message
+    }
+    logStore.append(entry)
     if (!mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('daily:event', message)
+      mainWindow.webContents.send('daily:event', entry)
     }
   }
+
+  runtime.setListener((state) => {
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(RUNTIME_CHANNEL, state)
+    }
+  })
+
+  // 联调时可临时压缩墙钟时间；不设置这些环境变量时完全走默认值。
+  const holdOverrideSeconds = envNumber('PRIMELEARN_HOLD_SECONDS')
+  const forcedSessions = envNumber('PRIMELEARN_FORCED_SESSIONS')
+  const checkinRetries = envNumber('PRIMELEARN_CHECKIN_RETRIES', 5)
+  const checkinDelaySeconds = envNumber('PRIMELEARN_CHECKIN_DELAY_SECONDS', 300)
 
   seedDevAccount(accounts)
 
   const dailyScheduler = new DailyScheduler({
+    onStateChange: (status) => {
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(SCHEDULER_STATE_CHANNEL, { available: true, ...status })
+      }
+    },
     isComplete: async () => {
       const dateKey = todayKey()
       const enabled = accounts.list().filter((account) => account.enabled)
@@ -126,25 +176,82 @@ function createDailyScheduler(
 
       return true
     },
-    run: async () => {
+    run: async (_trigger, signal) => {
       const credentials = accounts.enabledCredentials()
       if (credentials.length === 0) {
         send('没有启用的账号')
         return
       }
+      if (signal.aborted) {
+        send('已停止，本次未开始账号')
+        return
+      }
+
+      const examSettings = settings.get()
 
       for (const [index, account] of credentials.entries()) {
+        if (signal.aborted) {
+          send('已停止，剩余账号本次不再执行')
+          return
+        }
+
         const label = account.name || `账号${index + 1}`
         try {
+          runtime.begin(account.id)
+          runtime.step(account.id, 'login', 'active', '正在登录')
+
           const client = new PlatformClient({
             baseUrl,
             idCard: account.idCard,
             password: account.password
           })
+
+          // 平台用户 ID 要登录后才知道，快照路径在登录后再确定。
+          let accountKey = ''
+          let progressStore: ProgressStore | null = null
+          client.setBoardObserver(({ board, todayPoints }) => {
+            if (!accountKey || !progressStore) {
+              return
+            }
+            progressStore.save(createProgressSnapshot(accountKey, board, todayPoints))
+          })
+
           const { login } = await client.login()
           accounts.markLogin(account.id, login.userId, login.userName)
+          accountKey = login.userId
+          progressStore = new ProgressStore(
+            join(dataDir, 'progress', `${storeFileKey(accountKey)}.json`)
+          )
+          runtime.step(account.id, 'login', 'done', `登录成功：${login.userName}`)
+
           const accountLabel = login.userName || label
-          send(`[${accountLabel}] 登录成功`)
+          send('登录成功', accountLabel)
+
+          if (examSettings.bankId) {
+            runtime.step(
+              account.id,
+              'bank',
+              'active',
+              `对齐题库：${examSettings.bankName || examSettings.bankId}`
+            )
+            const switched = await ensureExamBank(
+              client,
+              examSettings.bankId,
+              (message) => send(message, accountLabel),
+              { signal }
+            )
+            if (!switched) {
+              throw new Error('题库切换失败，已跳过该账号今日任务')
+            }
+            runtime.step(
+              account.id,
+              'bank',
+              'done',
+              `题库：${examSettings.bankName || examSettings.bankId}`
+            )
+          } else {
+            runtime.step(account.id, 'bank', 'skipped', '未预设题库，沿用平台当前题库')
+          }
 
           const orchestrator = new DailyOrchestrator(
             client,
@@ -156,17 +263,55 @@ function createDailyScheduler(
               examStore: new ExamSessionStore(
                 join(dataDir, 'exam-runs', `${storeFileKey(login.userId)}.json`)
               ),
-              examOptions: { maxSessions: 8 },
-              skipLogin: true
+              examOptions: {
+                maxSessions: examSettings.maxSessions,
+                createGapSeconds: examSettings.createGapMinutes * 60,
+                submitGapSeconds: examSettings.submitGapMinutes * 60,
+                reviewGapSeconds: examSettings.reviewGapMinutes * 60,
+                maxRounds: examSettings.maxRounds,
+                maxRepairAttempts: examSettings.maxRepairAttempts,
+                requiredQuestions: examSettings.requiredQuestions,
+                requiredStudySeconds: examSettings.requiredStudyMinutes * 60,
+                stopWhenNoProgress: examSettings.stopWhenNoProgress,
+                paperId: examSettings.paperId || undefined,
+                ...(holdOverrideSeconds && holdOverrideSeconds > 0 ? { holdOverrideSeconds } : {}),
+                ...(forcedSessions !== undefined ? { forcedSessions } : {}),
+                onState: (state) => runtime.setExam(account.id, state),
+                signal
+              },
+              skipLogin: true,
+              checkinRetries: checkinRetries ?? 5,
+              checkinRetryDelayMs: (checkinDelaySeconds ?? 300) * 1000,
+              signal,
+              onStep: (phase, status, message) => runtime.step(account.id, phase, status, message)
             },
-            (message) => send(`[${accountLabel}] ${message}`)
+            (message) => send(message, accountLabel)
           )
           const result = await orchestrator.run()
           accounts.markResult(account.id, result.complete ? '完成' : '未完成')
-          send(`[${accountLabel}] ${result.complete ? '今日完成' : '今日未完成'}`)
+          runtime.finish(
+            account.id,
+            result.complete ? 'completed' : 'idle',
+            result.complete ? '今日 7 项任务全部完成' : '今日任务未全部完成'
+          )
+          send(result.complete ? '今日完成' : '今日未完成', accountLabel)
+
+          // 跑完补一次今日积分，界面上看到的是结算后的值。
+          try {
+            const firstIndex = await client.refreshFirstIndex()
+            progressStore.save(
+              createProgressSnapshot(accountKey, result.board, firstIndex.todayPoints)
+            )
+          } catch (error) {
+            console.log(
+              `[进度] 刷新今日积分失败：${error instanceof Error ? error.message : String(error)}`
+            )
+          }
         } catch (error) {
           accounts.markResult(account.id, '失败')
-          send(`[${label}] 执行失败：${error instanceof Error ? error.message : String(error)}`)
+          const detail = error instanceof Error ? error.message : String(error)
+          runtime.fail(account.id, detail)
+          send(`执行失败：${detail}`, label)
         }
       }
     },
@@ -177,9 +322,9 @@ function createDailyScheduler(
   return dailyScheduler
 }
 
-/** 开发环境且账号库为空时，用环境变量初始化一个测试账号。 */
+/** 账号库为空且 .env 里有账号时，用它初始化一个测试账号。 */
 function seedDevAccount(accounts: AccountStore): void {
-  if (!is.dev || accounts.list().length > 0) {
+  if (accounts.list().length > 0) {
     return
   }
 
@@ -225,10 +370,92 @@ app.whenReady().then(() => {
   const baseUrl = process.env.PRIMELEARN_BASE_URL?.trim() ?? ''
   const dataDir = resolveDataDir()
   const accounts = new AccountStore(join(dataDir, 'accounts.json'), createSafeCipher())
-  registerAccountIpc(accounts, baseUrl)
+  const runtime = new RuntimeRegistry()
+  const settings = new SettingsStore(join(dataDir, 'settings.json'))
+  const logStore = new RunLogStore(join(dataDir, 'logs'))
+  logStore.prune()
+  registerAccountIpc(accounts, baseUrl, dataDir, runtime)
+  registerLogsIpc(logStore)
+
+  /** 用第一个启用账号建一个已登录客户端；设置页读取题库/试卷共用。 */
+  const loginFirstAccount = async (): Promise<{
+    client: PlatformClient
+    accountName: string
+  }> => {
+    if (!baseUrl) {
+      throw new Error('未配置平台地址')
+    }
+
+    const [account] = accounts.enabledCredentials()
+    if (!account) {
+      throw new Error('没有启用的账号')
+    }
+
+    const client = new PlatformClient({
+      baseUrl,
+      idCard: account.idCard,
+      password: account.password
+    })
+    const { login } = await client.login()
+    return {
+      client,
+      accountName: login.userName || account.name || account.idCard.slice(-4)
+    }
+  }
+
+  /** 读取可考卷；传题库 ID 时按该题库查，不传则用平台当前题库。 */
+  const readPaperPreset = async (bankId?: string): Promise<PaperPresetInfoDto> => {
+    const { client, accountName } = await loginFirstAccount()
+    const papers = await client.getPapers(bankId)
+    return {
+      accountName,
+      bankName: client.getBankName(),
+      papers
+    }
+  }
+
+  /** 题库链路读取：每步按需登录，返回结构与平台一致。 */
+  const bankReader: BankReader = {
+    units: async () => {
+      const { client, accountName } = await loginFirstAccount()
+      const units = await client.getExamUnits()
+      const current = await client.getCurrentExamBank()
+      return {
+        accountName,
+        currentBankId: client.getExamTypeId(),
+        currentBankName: current.name || client.getBankName(),
+        units
+      }
+    },
+    styles: async (unitId) => {
+      const { client } = await loginFirstAccount()
+      return client.getExamStyles(unitId)
+    },
+    years: async (_unitId, styleId, departmentId) => {
+      const { client } = await loginFirstAccount()
+      const units = await client.getExamUnits()
+      const unitIds = units.map((unit) => unit.unitId).join(',')
+      return client.getExamYears(unitIds, styleId, departmentId)
+    },
+    banks: async (_unitId, styleId, year, departmentId) => {
+      const { client } = await loginFirstAccount()
+      const units = await client.getExamUnits()
+      const unitIds = units.map((unit) => unit.unitId).join(',')
+      return client.getExamBanks(unitIds, styleId, year, departmentId)
+    }
+  }
 
   const mainWindow = createWindow()
-  scheduler = createDailyScheduler(mainWindow, accounts, baseUrl, dataDir)
+  scheduler = createDailyScheduler(
+    mainWindow,
+    accounts,
+    baseUrl,
+    dataDir,
+    runtime,
+    settings,
+    logStore
+  )
+  registerSettingsIpc(settings, () => scheduler, readPaperPreset, bankReader)
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) {

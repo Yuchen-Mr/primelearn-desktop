@@ -17,6 +17,8 @@ export interface ExamRunConfig {
   maxHoldSeconds: number
   /** 时长任务多挂的缓冲秒数；平台要求“超过 2 小时”，刚好 7200 不算。 */
   studyBufferSeconds: number
+  /** 连续两轮任务板无增长时是否停止考试循环。 */
+  stopWhenNoProgress: boolean
 }
 
 export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
@@ -33,7 +35,8 @@ export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
   questionsPerSession: 100,
   minHoldSeconds: 600,
   maxHoldSeconds: 5400,
-  studyBufferSeconds: 120
+  studyBufferSeconds: 120,
+  stopWhenNoProgress: true
 }
 
 export interface PlannedExamSession {

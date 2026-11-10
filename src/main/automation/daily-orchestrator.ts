@@ -3,6 +3,7 @@ import { answeredQuestionCount, isExamComplete, isTaskComplete } from '../platfo
 import { ExamRunner, type ExamRunnerOptions } from '../platform/exam-runner'
 import { todayKey, type ExamSessionStore } from '../platform/exam-session-store'
 import type { TaskBoard, TaskOutcome } from '../platform/types'
+import type { RuntimeStepStatus } from '../../shared/ipc'
 import {
   createDailyRun,
   type DailyPhaseName,
@@ -24,6 +25,10 @@ export interface DailyOrchestratorOptions {
   /** 调用方已经登录时跳过内部登录。 */
   skipLogin?: boolean
   now?: () => Date
+  /** 停止指令；在阶段之间生效，已开考的场次仍会交卷收尾。 */
+  signal?: AbortSignal
+  /** 阶段状态变化；用于界面阶段条。 */
+  onStep?: (phase: DailyPhaseName, status: RuntimeStepStatus, message: string) => void
 }
 
 export interface DailyPhaseResult {
@@ -105,6 +110,7 @@ export class DailyOrchestrator {
       this.options.store.save(state)
       phases.push({ phase, status, message })
       this.onProgress?.(`${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}，${message}`)
+      this.options.onStep?.(phase, status === 'completed' ? 'done' : status, message)
     }
 
     if (!this.options.skipLogin) {
@@ -113,12 +119,16 @@ export class DailyOrchestrator {
     }
 
     let board = await this.client.getTaskBoard()
+    if (this.cancelled()) {
+      return this.finishPartial(state, phases, board, dateKey)
+    }
 
     if (this.phaseDone(state, 'video') || isTaskComplete(board, 'Course')) {
       record('video', 'skipped', '今日视频学习已完成', true)
     } else if (!isVideoWindowOpen(this.now())) {
       record('video', 'skipped', '当前不在 21:00–08:00 视频窗口，稍后补跑', false)
     } else {
+      this.options.onStep?.('video', 'active', '正在上报视频学习')
       const outcome = await this.client.studyVideo()
       record('video', outcome.status, outcome.message, outcome.status === 'completed')
       board = await this.client.getTaskBoard()
@@ -126,10 +136,14 @@ export class DailyOrchestrator {
     if (this.crossedDay(dateKey)) {
       return this.finish(state, phases, board, dateKey)
     }
+    if (this.cancelled()) {
+      return this.finishPartial(state, phases, board, dateKey)
+    }
 
     if (this.phaseDone(state, 'knowledge') || isTaskComplete(board, 'StudyKnowledge')) {
       record('knowledge', 'skipped', '今日知识学习已完成', true)
     } else {
+      this.options.onStep?.('knowledge', 'active', '正在阅读知识文章')
       const outcome = await this.client.studyKnowledge()
       record('knowledge', outcome.status, outcome.message, outcome.status === 'completed')
       board = await this.client.getTaskBoard()
@@ -137,10 +151,14 @@ export class DailyOrchestrator {
     if (this.crossedDay(dateKey)) {
       return this.finish(state, phases, board, dateKey)
     }
+    if (this.cancelled()) {
+      return this.finishPartial(state, phases, board, dateKey)
+    }
 
     if (this.phaseDone(state, 'exams') || isExamComplete(board)) {
       record('exams', 'skipped', '考试类任务已完成', true)
     } else {
+      this.options.onStep?.('exams', 'active', '正在开考与挂机')
       const runner = new ExamRunner(
         this.client,
         {
@@ -162,10 +180,14 @@ export class DailyOrchestrator {
     if (this.crossedDay(dateKey)) {
       return this.finish(state, phases, board, dateKey)
     }
+    if (this.cancelled()) {
+      return this.finishPartial(state, phases, board, dateKey)
+    }
 
     if (this.phaseDone(state, 'checkin') || this.checkinDone(board)) {
       record('checkin', 'skipped', '今日已签到', true)
     } else {
+      this.options.onStep?.('checkin', 'active', '正在签到')
       const required = this.options.checkinRequiredQuestions ?? 50
       const retries = this.options.checkinRetries ?? 5
       const waitMs = this.options.checkinRetryDelayMs ?? 5 * 60 * 1000
@@ -226,6 +248,10 @@ export class DailyOrchestrator {
     return this.currentDateKey() !== dateKey
   }
 
+  private cancelled(): boolean {
+    return this.options.signal?.aborted === true
+  }
+
   private phaseDone(state: DailyRunState, phase: DailyPhaseName): boolean {
     return state.phases[phase]?.done === true
   }
@@ -250,6 +276,20 @@ export class DailyOrchestrator {
     const state = createDailyRun(this.options.accountKey, dateKey)
     this.options.store.save(state)
     return state
+  }
+
+  /** 收到停止指令：保留已完成阶段，剩余任务留给下次运行。 */
+  private finishPartial(
+    state: DailyRunState,
+    phases: DailyPhaseResult[],
+    board: TaskBoard,
+    dateKey: string
+  ): DailyRunResult {
+    this.onProgress?.('已停止，剩余任务下次启动继续')
+    state.complete = false
+    state.updatedAt = Date.now()
+    this.options.store.save(state)
+    return { dateKey, phases, board, complete: false }
   }
 
   private finish(
