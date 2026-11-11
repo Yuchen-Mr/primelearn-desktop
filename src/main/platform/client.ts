@@ -405,14 +405,23 @@ export class PlatformClient {
     )
   }
 
-  private async getCoursewareChildren(category: CoursewareCategory): Promise<CoursewareCategory[]> {
+  async getCoursewareTopCategories(): Promise<CoursewareCategory[]> {
+    const userId = this.requireUserId()
+    return parseCoursewareCategories(
+      await this.http.get(
+        `/LearnManger/L_CoursewareType/GetAllTypeOne?pid=${this.encryptedParam(userId)}`
+      )
+    )
+  }
+
+  async getCoursewareChildren(category: CoursewareCategory): Promise<CoursewareCategory[]> {
     const body = await this.http.get(
       `/LearnManger/L_CoursewareType/GetAllChildTypeOne?pid=${this.encryptedParam(category.id)}&did=${this.encryptedParam(category.parentId)}`
     )
     return parseCoursewareCategories(body)
   }
 
-  private async getCoursewareList(category: CoursewareCategory): Promise<Courseware[]> {
+  async getCoursewareList(category: CoursewareCategory): Promise<Courseware[]> {
     const userId = this.requireUserId()
     const body = await this.http.postForm('/LearnOnline/Courseware/GetCoursewareOne', {
       pid: this.encrypt(userId),
@@ -423,6 +432,17 @@ export class PlatformClient {
       rows: '20'
     })
     return parseCoursewareList(body)
+  }
+
+  /** 读取课件章节原始响应（只读，联调取证用）。 */
+  async fetchCoursewareDetailRaw(item: Courseware): Promise<string> {
+    return this.http.get(
+      `/LearnOnline/Courseware/GetCoursewareDetailOne?id=${this.encryptedParam(item.id)}`
+    )
+  }
+
+  async getCoursewareDetails(item: Courseware): Promise<CoursewareDetail[]> {
+    return parseCoursewareDetails(await this.fetchCoursewareDetailRaw(item))
   }
 
   private async findPlayableDetail(

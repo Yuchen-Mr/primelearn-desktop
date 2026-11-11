@@ -25,6 +25,7 @@ const COMMANDS = new Set([
   'checkin',
   'knowledge',
   'articles',
+  'courseware',
   'video',
   'all'
 ])
@@ -120,6 +121,98 @@ function printUsage(): void {
     'daily 执行完整编排（视频→知识→考试→签到），支持 rounds 的全部参数，另加 --checkin-delay=300（秒）、--checkin-retries=5'
   )
   console.log('环境变量：PRIMELEARN_BASE_URL、PRIMELEARN_IDCARD、PRIMELEARN_PASSWORD')
+}
+
+async function dumpCourseware(client: PlatformClient): Promise<void> {
+  const categories = await client.getCoursewareTopCategories()
+  console.log(`\n课件一级分类：${categories.length} 个`)
+  const fileStyles = new Map<string, number>()
+  const interesting = new Map<string, Set<string>>()
+  const styleSamples = new Map<string, Record<string, unknown>[]>()
+  let detailsFetched = 0
+
+  for (const category of categories.slice(0, 3)) {
+    let targets = [category]
+    try {
+      const children = await client.getCoursewareChildren(category)
+      if (children.length > 0) {
+        targets = children.slice(0, 3)
+      }
+    } catch {
+      // 读取子分类失败则用一级分类
+    }
+
+    for (const target of targets) {
+      let items: Awaited<ReturnType<PlatformClient['getCoursewareList']>>
+      try {
+        items = await client.getCoursewareList(target)
+      } catch {
+        continue
+      }
+      console.log(`\n分类：${target.name || target.id}（${target.id}）课件数：${items.length}`)
+      if (items.length === 0) {
+        continue
+      }
+
+      for (const item of items.slice(0, 5)) {
+        if (detailsFetched >= 30) {
+          break
+        }
+        const raw = await client.fetchCoursewareDetailRaw(item)
+        detailsFetched += 1
+        try {
+          const root = JSON.parse(raw) as { data?: Record<string, unknown>[] }
+          const records = Array.isArray(root.data) ? root.data : []
+          if (records.length > 0 && detailsFetched === 1) {
+            console.log(`  首个章节字段：${Object.keys(records[0]).join(', ')}`)
+          }
+          for (const record of records) {
+            const style = String(record.FileStyle ?? record.fileStyle ?? '(无)')
+            fileStyles.set(style, (fileStyles.get(style) ?? 0) + 1)
+            const samples = styleSamples.get(style) ?? []
+            if (samples.length < 2) {
+              samples.push(record)
+              styleSamples.set(style, samples)
+            }
+            for (const key of Object.keys(record)) {
+              if (!/(pdf|file|type|style|url|path|ext|content|attach|image)/i.test(key)) {
+                continue
+              }
+              if (!interesting.has(key)) {
+                interesting.set(key, new Set())
+              }
+              const value = record[key]
+              if (value !== null && value !== undefined && value !== '') {
+                interesting.get(key)?.add(JSON.stringify(value))
+              }
+            }
+          }
+          console.log(`  课件：${item.name || item.id}（${item.id}）章节数：${records.length}`)
+        } catch {
+          console.log(`  课件：${item.name || item.id} 原始响应无法解析`)
+        }
+      }
+    }
+  }
+
+  console.log('\n=== FileStyle 取值统计 ===')
+  console.log(
+    Array.from(fileStyles.entries())
+      .map(([k, v]) => `${k}×${v}`)
+      .join('，') || '(无)'
+  )
+  console.log('=== FileStyle 样本 ===')
+  for (const [style, samples] of styleSamples) {
+    for (const sample of samples) {
+      console.log(
+        `  FileStyle=${style} | Name=${JSON.stringify(sample.Name)} | Video=${JSON.stringify(sample.Video)} | VideoTime=${JSON.stringify(sample.VideoTime)} | VideoSize=${JSON.stringify(sample.VideoSize)} | FilePath=${JSON.stringify(sample.FilePath)} | CoursewareTypeStyle=${JSON.stringify(sample.CoursewareTypeStyle)} | url=${JSON.stringify(sample.url)}`
+      )
+    }
+  }
+  console.log('=== file/type/style/url/path 等字段取值 ===')
+  for (const [key, values] of interesting) {
+    console.log(`  ${key} = ${Array.from(values).slice(0, 8).join(' | ') || '(空)'}`)
+  }
 }
 
 async function dumpArticles(client: PlatformClient): Promise<void> {
@@ -354,6 +447,11 @@ async function main(): Promise<void> {
 
   if (command === 'articles') {
     await dumpArticles(client)
+    return
+  }
+
+  if (command === 'courseware') {
+    await dumpCourseware(client)
     return
   }
 
