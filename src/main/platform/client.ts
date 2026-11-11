@@ -414,6 +414,11 @@ export class PlatformClient {
     )
   }
 
+  async fetchMainCoursewareHtml(): Promise<string> {
+    const userId = this.requireUserId()
+    return this.http.postForm('/PersonWap/MainCourseware', { pid: userId, style: '-1' })
+  }
+
   async getCoursewareChildren(category: CoursewareCategory): Promise<CoursewareCategory[]> {
     const body = await this.http.get(
       `/LearnManger/L_CoursewareType/GetAllChildTypeOne?pid=${this.encryptedParam(category.id)}&did=${this.encryptedParam(category.parentId)}`

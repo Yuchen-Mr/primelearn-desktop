@@ -126,6 +126,26 @@ function printUsage(): void {
 async function dumpCourseware(client: PlatformClient): Promise<void> {
   const categories = await client.getCoursewareTopCategories()
   console.log(`\n课件一级分类：${categories.length} 个`)
+
+  try {
+    const html = await client.fetchMainCoursewareHtml()
+    console.log(`MainCourseware HTML 长度：${html.length}`)
+    for (const term of ['FileStyle', 'pdf', '.mp4', '.pdf']) {
+      const count = (html.match(new RegExp(term, 'gi')) ?? []).length
+      console.log(`  ${term} 出现：${count}`)
+      if (count > 0) {
+        const snippets = html.match(new RegExp(`.{0,80}${term}.{0,80}`, 'gi')) ?? []
+        for (const snippet of snippets.slice(0, 3)) {
+          console.log(`    …${redactSensitive(snippet).replace(/\s+/g, ' ')}…`)
+        }
+      }
+    }
+  } catch (error) {
+    console.log(
+      `MainCourseware 页面读取失败：${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+
   const fileStyles = new Map<string, number>()
   const interesting = new Map<string, Set<string>>()
   const styleSamples = new Map<string, Record<string, unknown>[]>()
