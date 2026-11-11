@@ -60,12 +60,12 @@ const studyTargetText = computed(() => {
   return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} 小时`
 })
 
-/** 选了题库但该题库没有可考卷：禁止保存，避免运行时开不了考。 */
+/** 选了题库但该题库没有可考试卷：禁止保存，避免运行时开不了考。 */
 const bankWithoutPapers = computed(
   () => !!settingsForm.bankId && !!paperInfo.value && paperInfo.value.papers.length === 0
 )
 
-/** 可考卷已读取但没有选中列表中的具体试卷：禁止保存（不再自动使用第一份）。 */
+/** 可考试卷已读取但没有选中列表中的具体试卷：禁止保存（不再自动使用第一份）。 */
 const paperMissing = computed(() => {
   const papers = paperInfo.value?.papers ?? []
   if (papers.length === 0) {
@@ -94,7 +94,12 @@ async function loadSettings(): Promise<void> {
 
   Object.assign(settingsForm, result.data)
   settingsPane.value = 'exam'
-  void loadPapers(settingsForm.bankId || undefined)
+  // 只有已选题库才读取该题库的可考试卷；未选题库不读取当前题库
+  if (settingsForm.bankId) {
+    void loadPapers(settingsForm.bankId)
+  } else {
+    paperInfo.value = null
+  }
   if (!bankCatalog.value) {
     void loadBankCatalog()
   }
@@ -215,11 +220,13 @@ function onBankSelect(event: Event): void {
 function selectBank(bank: ExamBankDto | null): void {
   settingsForm.bankId = bank?.examTypeId ?? ''
   settingsForm.bankName = bank?.name ?? ''
-  // 题库变了，旧试卷不一定还在，先清空再按新题库重读可考卷
+  // 题库变了，旧试卷不再适用，先清空；有选题库才读取该题库的可考试卷
   settingsForm.paperId = ''
   settingsForm.paperName = ''
   paperInfo.value = null
-  void loadPapers(settingsForm.bankId || undefined)
+  if (settingsForm.bankId) {
+    void loadPapers(settingsForm.bankId)
+  }
 }
 
 async function loadPapers(bankId?: string): Promise<void> {
@@ -244,7 +251,7 @@ function selectPaper(paper: ExamPaperDto | null): void {
 }
 
 async function saveSettings(): Promise<void> {
-  // 预设题库必须先确认有可考卷，否则运行时开不了考
+  // 预设题库必须先确认有可考试卷，否则运行时开不了考
   if (settingsForm.bankId) {
     if (!paperInfo.value) {
       await loadPapers(settingsForm.bankId)
@@ -256,7 +263,7 @@ async function saveSettings(): Promise<void> {
     }
 
     if (!paperInfo.value || paperInfo.value.papers.length === 0) {
-      emit('notify', '该题库没有可考卷，请换一个题库再保存')
+      emit('notify', '该题库没有可考试卷，请换一个题库再保存')
       return
     }
 
@@ -270,7 +277,7 @@ async function saveSettings(): Promise<void> {
   }
 
   if (paperMissing.value) {
-    emit('notify', '请选择一份可考卷')
+    emit('notify', '请选择一份可考试卷')
     return
   }
 
@@ -322,7 +329,7 @@ async function saveSettings(): Promise<void> {
         <div class="policy-panes">
           <section v-if="settingsPane === 'exam'" class="pane">
             <p class="pane-lead">
-              题库挂单位与分类下：先预设题库，再选它下面的可考卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
+              题库挂单位与分类下：先预设题库，再选它下面的可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
             </p>
 
             <template v-if="bankCatalog">
@@ -377,41 +384,44 @@ async function saveSettings(): Promise<void> {
             </template>
             <div v-else-if="bankError" class="pick-empty">{{ bankError }}</div>
 
-            <div class="divider"></div>
+            <template v-if="settingsForm.bankId">
+              <div class="divider"></div>
 
-            <div class="pick-group">
-              <div class="pick-head">
-                <span>可考卷</span>
-                <span class="muted">{{
-                  paperInfo ? `${paperInfo.papers.length} 份` : '未读取'
-                }}</span>
-              </div>
-              <div class="pick-list">
-                <label v-for="paper in paperInfo?.papers ?? []" :key="paper.paperId" class="pick">
-                  <input
-                    type="radio"
-                    name="paper"
-                    :checked="settingsForm.paperId === paper.paperId"
-                    @change="selectPaper(paper)"
-                  />
-                  <span class="pn">{{ paper.paperName }}</span>
-                  <span class="meta"
-                    >总分 {{ paper.totalScore }} · 及格 {{ paper.passingGrade }}</span
-                  >
-                </label>
-                <div v-if="papersError" class="pick-empty">{{ papersError }}</div>
-                <div v-else-if="papersLoading" class="pick-empty">正在读取可考卷…</div>
-                <div v-else-if="paperInfo && paperInfo.papers.length === 0" class="pick-empty">
-                  该题库没有可考卷，运行时会无法开考
+              <div class="pick-group">
+                <div class="pick-head">
+                  <span>可考试卷</span>
+                  <span class="muted">{{
+                    paperInfo ? `${paperInfo.papers.length} 份` : '未读取'
+                  }}</span>
+                </div>
+                <div class="pick-list">
+                  <label v-for="paper in paperInfo?.papers ?? []" :key="paper.paperId" class="pick">
+                    <input
+                      type="radio"
+                      name="paper"
+                      :checked="settingsForm.paperId === paper.paperId"
+                      @change="selectPaper(paper)"
+                    />
+                    <span class="pn">{{ paper.paperName }}</span>
+                    <span class="meta"
+                      >总分 {{ paper.totalScore }} · 及格 {{ paper.passingGrade }}</span
+                    >
+                  </label>
+                  <div v-if="papersError" class="pick-empty">{{ papersError }}</div>
+                  <div v-else-if="papersLoading" class="pick-empty">正在读取可考试卷…</div>
+                  <div v-else-if="paperInfo && paperInfo.papers.length === 0" class="pick-empty">
+                    该题库没有可考试卷，运行时会无法开考
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div class="hintline">试卷列表不含题数，只有进考场后才显示；请选择一份可考卷。</div>
-            <div v-if="settingsForm.paperId" class="hintline">
-              当前预设：{{ settingsForm.paperName || settingsForm.paperId }}
-            </div>
-            <div v-else class="hintline warn">尚未选择可考卷。</div>
+              <div class="hintline">试卷列表不含题数，只有进考场后才显示；请选择一份可考试卷。</div>
+              <div v-if="settingsForm.paperId" class="hintline">
+                当前预设：{{ settingsForm.paperName || settingsForm.paperId }}
+              </div>
+              <div v-else class="hintline warn">尚未选择可考试卷。</div>
+            </template>
+            <div v-else class="hintline">请先选择题库，再选择可考试卷。</div>
           </section>
 
           <section v-else class="pane">
@@ -565,9 +575,9 @@ async function saveSettings(): Promise<void> {
         <span class="note" :class="{ warn: bankWithoutPapers || paperMissing }">
           {{
             bankWithoutPapers
-              ? '该题库没有可考卷，请先更换题库'
+              ? '该题库没有可考试卷，请先更换题库'
               : paperMissing
-                ? '请选择一份可考卷'
+                ? '请选择一份可考试卷'
                 : '配置完整 · 保存后对所有账号生效'
           }}
         </span>
