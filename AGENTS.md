@@ -5,8 +5,8 @@
 ## 项目定位
 
 - PrimeLearn Electron 版，替代原 WPF 应用。
-- 核心能力：多账号管理、每日 7 项任务、考试开考/挂机/交卷、运行日志、托盘常驻。
-- 当前仓库只有 electron-vite + Vue 3 + TypeScript 模板，尚未实现业务代码。
+- 核心能力：多账号管理、每日 7 项任务、考试开考/挂机/交卷、运行日志；托盘常驻、开机自启暂未实现。
+- 业务代码已落地：主进程（`platform` / `automation` / `storage` / `logging` / `ipc`）、`preload` 桥、Vue 渲染界面均已完成主体功能，现状见 `docs/progress.md`。
 
 ## 技术栈
 
@@ -31,7 +31,7 @@ npm run format       # Prettier
 - `src/main`：Electron 壳、平台 HTTP、本地存储、调度、自动化、托盘。
 - `src/preload`：只做白名单 IPC 桥，不写业务逻辑。
 - `src/renderer`：只做界面与交互，不访问 Node、文件系统、平台接口、明文凭据。
-- 后续若新增 `core` / `storage` / `automation`，这些层不得 import `electron`，保证可测试、可被 CLI 复用。
+- `src/main/platform`、`storage`、`automation`、`logging` 这些层不得 import `electron`，保证可测试、可被 CLI 复用；只有 `src/main/index.ts` 与 `ipc/` 允许直接使用 Electron API。
 
 ## 安全约束
 
@@ -51,7 +51,7 @@ npm run format       # Prettier
 
 - 视觉与文案以 `docs/exam-automation-ui.html` 为唯一依据。
 - 主窗口最小 1180×620；保持左账号列表、右运行详情、底部日志、底部状态栏的结构。
-- 组件库选型未定；未讨论前不要擅自引入重型 UI 库。
+- 界面为 Vue 单文件组件 + 自定义 CSS，未引入第三方组件库；未讨论前不要擅自引入重型 UI 库。
 - 文案不要自行改写；需要改时先确认。
 
 ## 代码约定

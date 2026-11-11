@@ -1,34 +1,78 @@
-# primelearn
+# PrimeLearn
 
-An Electron application with Vue and TypeScript
+陕西煤业「素质兴安」全员考试平台的 Electron 桌面客户端，替代原 WPF 版。
 
-## Recommended IDE Setup
+核心是**多账号无人值守**：定时登录平台 → 对齐题库 → 视频学习 → 知识学习 → 模拟/手机考试（开考、挂机、交卷、结算、复核）→ 签到，并把每个账号的 7 项任务进度、今日积分、运行阶段和日志实时展示在界面上。
 
-- [VSCode](https://code.visualstudio.com/) + [ESLint](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint) + [Prettier](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode) + [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar)
+## 技术栈
 
-## Project Setup
+- Electron 44 + Vue 3 + TypeScript + electron-vite
+- 包管理器：npm
 
-### Install
+## 目录结构
 
-```bash
-$ npm install
+```
+src/
+├─ main/            Electron 主进程
+│  ├─ platform/     平台 HTTP 协议层、解析器、Esdt 加密、考试状态机
+│  ├─ automation/   每日调度、编排、考试执行、运行状态聚合
+│  ├─ storage/      账号（safeStorage 加密）与设置持久化
+│  ├─ logging/      JSONL 运行日志
+│  ├─ ipc/          主进程 IPC 处理
+│  └─ index.ts      应用入口与窗口
+├─ preload/         白名单 IPC 桥
+├─ renderer/        Vue 3 界面
+├─ shared/          跨进程 DTO 与 IPC 通道定义
+└─ cli/probe.ts     命令行联调工具
 ```
 
-### Development
+## 常用命令
 
 ```bash
-$ npm run dev
+npm run dev          # 开发（需 .env 中的 PRIMELEARN_BASE_URL）
+npm run build        # 类型检查 + 构建
+npm run typecheck    # 主进程 + 渲染进程类型检查
+npm run lint         # ESLint
+npm run format       # Prettier
+npm run probe        # 命令行联调（见 src/cli/probe.ts）
+
+npm run build:win    # 打包 Windows（配置待完善）
 ```
 
-### Build
+## 配置
 
-```bash
-# For windows
-$ npm run build:win
+复制 `.env.example` 为 `.env` 并填写（`.env` 已被忽略，不会提交）：
 
-# For macOS
-$ npm run build:mac
+| 变量 | 说明 |
+|---|---|
+| `PRIMELEARN_BASE_URL` | 平台地址；未配置时跳过无人值守调度 |
+| `PRIMELEARN_IDCARD` | 联调账号证件号（仅用于空库时初始化测试账号） |
+| `PRIMELEARN_PASSWORD` | 联调账号密码 |
+| `PRIMELEARN_DATA_DIR` | 数据目录，默认 `userData/data` |
 
-# For Linux
-$ npm run build:linux
-```
+联调可选：`PRIMELEARN_HOLD_SECONDS`、`PRIMELEARN_FORCED_SESSIONS`、`PRIMELEARN_CHECKIN_RETRIES`、`PRIMELEARN_CHECKIN_DELAY_SECONDS`。
+
+## 本地数据
+
+运行数据默认写在 `userData/data`（开发时可配置为仓库下 `data/`，已被忽略）：
+
+- `accounts.json`：账号，证件号与密码经 `safeStorage` 加密
+- `settings.json`：全局运行计划
+- `progress/`、`daily-runs/`、`exam-runs/`：按账号隔离的进度与考试场次状态
+- `logs/YYYY-MM-DD.jsonl`：运行日志，保留 14 天
+
+## 文档
+
+- `docs/features.md`：产品功能范围（验收依据）
+- `docs/openapi.yaml`：平台接口说明
+- `docs/exam-automation-ui.html`：界面视觉与文案依据
+- `docs/evidence-register.md`：协议证据登记表
+- `docs/progress.md`：开发进度与未完成项
+
+> `docs/` 目前仅在本地保留（被 `.gitignore` 排除），不随仓库分发。
+
+## 安全约定
+
+- 凭据只用 Electron `safeStorage` 加密保存，渲染层只拿脱敏信息。
+- 日志、错误信息不记录密码、完整证件号或 Cookie。
+- 不加载远程页面、不执行远程脚本。
