@@ -1,0 +1,133 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  answeredQuestionCount,
+  DEFAULT_EXAM_RUN_CONFIG,
+  examProgressScore,
+  isExamComplete,
+  isTaskComplete,
+  planExamRound
+} from './exam-planner'
+import type { TaskBoard, TaskItem } from './types'
+
+function item(
+  criterion: string,
+  curAccumulate: number,
+  maxAccumulate: number,
+  state = ''
+): TaskItem {
+  return {
+    criterion,
+    name: criterion,
+    rule: '',
+    accumulate: 0,
+    maxAccumulate,
+    curAccumulate,
+    state,
+    sort: 0
+  }
+}
+
+function board(items: TaskItem[]): TaskBoard {
+  return { items }
+}
+
+test('answeredQuestionCount 解析“已答 N 题”', () => {
+  assert.equal(answeredQuestionCount('已答 123 题'), 123)
+  assert.equal(answeredQuestionCount('已答 0 题'), 0)
+  assert.equal(answeredQuestionCount('无进度'), 0)
+})
+
+test('isTaskComplete 按 cur/max 判定', () => {
+  const b = board([item('MockExam', 8, 8), item('MobileExam', 7, 8)])
+  assert.equal(isTaskComplete(b, 'MockExam'), true)
+  assert.equal(isTaskComplete(b, 'MobileExam'), false)
+})
+
+test('isExamComplete 需四项全部完成', () => {
+  const complete = board([
+    item('MockExam', 8, 8),
+    item('MobileExam', 16, 16),
+    item('MobileExercises', 300, 300),
+    item('StudyTime', 7200, 7200)
+  ])
+  assert.equal(isExamComplete(complete), true)
+
+  const missing = board([
+    item('MockExam', 8, 8),
+    item('MobileExam', 16, 16),
+    item('MobileExercises', 299, 300),
+    item('StudyTime', 7200, 7200)
+  ])
+  assert.equal(isExamComplete(missing), false)
+})
+
+test('examProgressScore 汇总四项进度', () => {
+  const b = board([
+    item('MockExam', 4, 8),
+    item('MobileExam', 8, 16),
+    item('MobileExercises', 50, 300, '已答 50 题'),
+    item('StudyTime', 120, 7200)
+  ])
+  assert.equal(examProgressScore(b), 4 + 8 + 120 + 50)
+})
+
+test('planExamRound 按积分/题数/时长缺口规划 4 场', () => {
+  const b = board([
+    item('MockExam', 0, 8),
+    item('MobileExam', 0, 16),
+    item('MobileExercises', 0, 300, '已答 0 题'),
+    item('StudyTime', 0, 7200)
+  ])
+  const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 0)
+  assert.ok(plan)
+  assert.deepEqual(
+    plan.sessions.map((s) => s.label),
+    ['模拟1', '模拟2', '手机1', '手机2']
+  )
+  assert.equal(plan.mockGap, 8)
+  assert.equal(plan.mobileGap, 16)
+  assert.equal(plan.questionGap, 300)
+  assert.equal(plan.studyGap, 7200)
+  assert.equal(plan.requiredSessions, 4)
+  assert.equal(plan.holdSeconds, 1860)
+  assert.equal(plan.partial, false)
+})
+
+test('planExamRound 全部完成时返回 null', () => {
+  const b = board([
+    item('MockExam', 8, 8),
+    item('MobileExam', 16, 16),
+    item('MobileExercises', 300, 300, '已答 300 题'),
+    item('StudyTime', 7200, 7200)
+  ])
+  assert.equal(planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200), null)
+})
+
+test('planExamRound 支持强制场次（联调）', () => {
+  const b = board([
+    item('MockExam', 8, 8),
+    item('MobileExam', 16, 16),
+    item('MobileExercises', 300, 300, '已答 300 题'),
+    item('StudyTime', 7200, 7200)
+  ])
+  const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200, 2)
+  assert.ok(plan)
+  assert.equal(plan.sessions.length, 2)
+  assert.deepEqual(
+    plan.sessions.map((s) => s.type),
+    [2, 2]
+  )
+})
+
+test('planExamRound 用题数提示压缩场次', () => {
+  const b = board([
+    item('MockExam', 8, 8),
+    item('MobileExam', 16, 16),
+    item('MobileExercises', 0, 300, '已答 0 题'),
+    item('StudyTime', 7200, 7200)
+  ])
+  const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 300, 7200)
+  assert.ok(plan)
+  assert.equal(plan.sessions.length, 1)
+})
