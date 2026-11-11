@@ -1,8 +1,9 @@
-import { app, shell, BrowserWindow, ipcMain, Notification, safeStorage } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, Menu, Notification, Tray, safeStorage } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'node:fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import iconTray from '../../resources/icon.png?asset'
 import { DailyOrchestrator } from './automation/daily-orchestrator'
 import { DailyRunStore } from './automation/daily-run-store'
 import { DailyScheduler } from './automation/daily-scheduler'
@@ -28,6 +29,39 @@ import { AccountStore, type SecretCipher } from './storage/account-store'
 import { SettingsStore } from './storage/settings-store'
 
 let scheduler: DailyScheduler | null = null
+let mainWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+
+/** 系统通知（通知开关开启时才发）。 */
+function showAppNotification(title: string, body: string): void {
+  try {
+    const settings = settingsRef
+    if (!settings || !settings.get().notifyOnFailure) {
+      return
+    }
+    if (Notification.isSupported()) {
+      new Notification({ title, body }).show()
+    }
+  } catch {
+    // 通知失败不影响运行
+  }
+}
+
+/** settings 模块级引用；在 app.ready 时赋值。 */
+let settingsRef: SettingsStore | null = null
+
+/** Electron App 附加字段：标记是否正在退出（关闭窗口时据此决定隐藏还是关闭）。 */
+interface AppWithQuitFlag {
+  isQuitting?: boolean
+}
+
+function markQuitting(): void {
+  ;(app as typeof app & AppWithQuitFlag).isQuitting = true
+}
+
+function isQuitting(): boolean {
+  return (app as typeof app & AppWithQuitFlag).isQuitting === true
+}
 
 /** 联调参数：按需覆盖挂机秒数/场次/签到重试，不设置时用默认值。 */
 function envNumber(name: string, fallback?: number): number | undefined {
@@ -69,7 +103,7 @@ function loadDevEnv(): void {
 }
 
 function createWindow(): BrowserWindow {
-  const mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1180,
     height: 720,
     minWidth: 1180,
@@ -83,11 +117,19 @@ function createWindow(): BrowserWindow {
     }
   })
 
-  mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
+  win.on('ready-to-show', () => {
+    win.show()
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
+  // 关闭隐藏到托盘：常驻后台继续调度
+  win.on('close', (event) => {
+    if (!isQuitting()) {
+      event.preventDefault()
+      win.hide()
+    }
+  })
+
+  win.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
     return { action: 'deny' }
   })
@@ -95,12 +137,72 @@ function createWindow(): BrowserWindow {
   // HMR for renderer base on electron-vite usage
   // see https://github.com/alex8088/electron-vite
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    win.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
-  return mainWindow
+  return win
+}
+
+/** 创建托盘：左键显示窗口，右键菜单含 开始/停止 与退出。 */
+function createTray(): void {
+  tray = new Tray(iconTray)
+  tray.setToolTip('PrimeLearn')
+
+  tray.on('click', () => showMainWindow())
+  tray.on('right-click', () => refreshTrayMenu())
+  refreshTrayMenu()
+}
+
+/** 按当前调度状态刷新托盘菜单。 */
+function refreshTrayMenu(): void {
+  if (!tray) {
+    return
+  }
+
+  const running = scheduler?.status().running ?? false
+  const paused = scheduler?.status().paused ?? false
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '显示主窗口', click: () => showMainWindow() },
+      { type: 'separator' },
+      {
+        label: running && !paused ? '停止运行' : '开始运行',
+        enabled: !!scheduler,
+        click: () => {
+          if (!scheduler) {
+            return
+          }
+          if (running && !paused) {
+            scheduler.stop()
+          } else {
+            scheduler.start()
+          }
+        }
+      },
+      { type: 'separator' },
+      { label: '退出', click: () => quitApp() }
+    ])
+  )
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore()
+  }
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+/** 从托盘退出：置位退出标记后关闭窗口。 */
+function quitApp(): void {
+  markQuitting()
+  app.quit()
 }
 
 /** 多账号无人值守调度：账号来自 accounts.json，凭据用 safeStorage 加解密。 */
@@ -150,9 +252,10 @@ function createDailyScheduler(
 
   const dailyScheduler = new DailyScheduler({
     onStateChange: (status) => {
-      if (!mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(SCHEDULER_STATE_CHANNEL, { available: true, ...status })
+      if (!mainWindow?.isDestroyed()) {
+        mainWindow?.webContents.send(SCHEDULER_STATE_CHANNEL, { available: true, ...status })
       }
+      refreshTrayMenu()
     },
     isComplete: async () => {
       const dateKey = todayKey()
@@ -327,17 +430,8 @@ function createDailyScheduler(
           const detail = error instanceof Error ? error.message : String(error)
           runtime.fail(account.id, detail)
           send(`执行失败：${detail}`, label)
-          // 账号失败时系统通知，不打断其余账号运行
-          try {
-            if (settings.get().notifyOnFailure && Notification.isSupported()) {
-              new Notification({
-                title: 'PrimeLearn',
-                body: `${label} 执行失败：${detail}`
-              }).show()
-            }
-          } catch {
-            // 通知失败不影响运行
-          }
+          // 账号失败时通知，不打断其余账号运行
+          showAppNotification('PrimeLearn', `${label} 执行失败：${detail}`)
         }
       }
     },
@@ -381,10 +475,20 @@ function resolveDataDir(): string {
   return process.env.PRIMELEARN_DATA_DIR?.trim() || join(app.getPath('userData'), 'data')
 }
 
+/** 是否允许第二个实例启动；不允许时聚焦已有窗口。 */
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    showMainWindow()
+  })
+}
+
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.electron')
+  electronApp.setAppUserModelId('com.shaanmei.primelearn')
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -398,6 +502,7 @@ app.whenReady().then(() => {
   const accounts = new AccountStore(join(dataDir, 'accounts.json'), createSafeCipher())
   const runtime = new RuntimeRegistry()
   const settings = new SettingsStore(join(dataDir, 'settings.json'))
+  settingsRef = settings
   const logStore = new RunLogStore(join(dataDir, 'logs'))
   logStore.prune(settings.get().logRetentionDays)
   // 请求/响应报文脱敏留档（单独目录，保留 7 天）
@@ -521,7 +626,7 @@ app.whenReady().then(() => {
     }
   }
 
-  const mainWindow = createWindow()
+  mainWindow = createWindow()
   scheduler = createDailyScheduler(
     mainWindow,
     accounts,
@@ -540,20 +645,19 @@ app.whenReady().then(() => {
     logStore,
     join(dataDir, 'logs')
   )
+  createTray()
 
   app.on('activate', function () {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow()
-    }
+    showMainWindow()
   })
 })
 
 app.on('before-quit', () => {
+  markQuitting()
   scheduler?.stop()
 })
 
+// 关闭窗口隐藏到托盘，不退出应用（常驻调度）
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
+  // 保持常驻：不调用 app.quit()
 })
