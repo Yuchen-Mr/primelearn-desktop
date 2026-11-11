@@ -243,7 +243,9 @@ export class ExamRunner {
         return { rounds, board, complete: true }
       }
 
-      this.onProgress?.(`恢复第 ${active.round} 轮：已开考 ${active.sessions.length} 场`)
+      this.onProgress?.(
+        `【考试】恢复第 ${active.round} 轮：已开考 ${active.sessions.length} 场，继续交卷`
+      )
       const result = await this.completeRound(active)
       rounds.push(result)
       if (!result.progressed) {
@@ -265,19 +267,19 @@ export class ExamRunner {
       }
 
       if (todayKey() !== this.state.dateKey) {
-        this.onProgress?.('已跨天，停止开新场，交给新一天重新规划')
+        this.onProgress?.('【考试】已跨天，不再开新场')
         return this.finish(before, rounds)
       }
 
       if (this.shouldStopOpening()) {
         this.onProgress?.(
-          `距零点不足 ${this.options.stopBeforeMidnightMinutes ?? 5} 分钟，不再开新场`
+          `【考试】距截止时间（或零点）不足 ${this.options.stopBeforeMidnightMinutes ?? 5} 分钟，不再开新场`
         )
         return this.finish(before, rounds)
       }
 
       if (this.options.signal?.aborted) {
-        this.onProgress?.('已停止，不再开新轮')
+        this.onProgress?.('【考试】已收到停止指令，不再开新场')
         return this.finish(before, rounds)
       }
 
@@ -294,7 +296,7 @@ export class ExamRunner {
       }
 
       this.onProgress?.(
-        `第 ${round} 轮：${plan.sessions.length} 场，每场挂机 ${this.options.holdOverrideSeconds ?? plan.holdSeconds} 秒` +
+        `【考试】第 ${round} 轮计划：${plan.sessions.length} 场（模拟 ${plan.sessions.filter((s) => s.type === 1).length} / 手机 ${plan.sessions.filter((s) => s.type === 2).length}），每场挂机 ${this.options.holdOverrideSeconds ?? plan.holdSeconds} 秒` +
           (studySeconds === null ? '，未读到今日学习时长' : `，今日已学 ${studySeconds} 秒`)
       )
       const result = await this.startRound(round, plan, before, studySeconds)
@@ -307,7 +309,7 @@ export class ExamRunner {
       }
 
       if (this.options.stopWhenNoProgress && noProgress >= 2) {
-        this.onProgress?.('连续两轮任务板无增长，停止考试循环。')
+        this.onProgress?.('【考试】连续两轮任务板无增长，停止开新场')
         break
       }
     }
@@ -355,7 +357,7 @@ export class ExamRunner {
     if (paper === undefined) {
       paper = await this.resolvePaper(active.paperId)
       if (!paper) {
-        this.onProgress?.('未找到可考试卷，跳过剩余开考')
+        this.onProgress?.('【考试】当前题库没有可考试卷，停止开新场')
       }
     }
     if (paper) {
@@ -408,13 +410,13 @@ export class ExamRunner {
 
     if (studySecondsAfter !== null && active.studyBeforeSeconds != null) {
       this.onProgress?.(
-        `第 ${active.round} 轮学习时长：${active.studyBeforeSeconds} → ${studySecondsAfter} 秒（+${studySecondsAfter - active.studyBeforeSeconds}）`
+        `【考试】第 ${active.round} 轮学习时长：${active.studyBeforeSeconds} → ${studySecondsAfter} 秒（+${studySecondsAfter - active.studyBeforeSeconds}）`
       )
     }
 
     if (missedQuestions > 0) {
       this.onProgress?.(
-        `平台题数少记 ${missedQuestions} 题（期望 ${expectedQuestions}，实际 ${questionsAfter - questionsBefore}），下一轮会补场次`
+        `【考试】平台少记 ${missedQuestions} 题（期望 ${expectedQuestions}，实际 ${questionsAfter - questionsBefore}），下一轮补场次`
       )
     }
 
@@ -451,12 +453,12 @@ export class ExamRunner {
       }
 
       if (this.options.signal?.aborted) {
-        this.onProgress?.('已停止，跳过剩余开考')
+        this.onProgress?.('【考试】已收到停止指令，跳过剩余开考')
         break
       }
 
       if (this.shouldStopOpening() || todayKey() !== this.state.dateKey) {
-        this.onProgress?.('临近零点或已跨天，跳过剩余开考')
+        this.onProgress?.('【考试】临近截止时间或已跨天，跳过剩余开考')
         break
       }
 
@@ -465,11 +467,16 @@ export class ExamRunner {
       }
 
       try {
-        this.onProgress?.(`开考：${item.label}`)
+        this.onProgress?.(
+          `【考试】开考 ${item.label}（第 ${index + 1}/${active.plan.sessions.length} 场，` +
+            `${item.type === 1 ? '模拟考试' : '手机考试'}）`
+        )
         const ksmxid = await this.client.createExam(paper.paperId, item.type)
         const entered = await this.client.enterExam(ksmxid, item.style)
         if (!entered.success) {
-          this.onProgress?.(`${item.label} 进入失败：${entered.message}`)
+          this.onProgress?.(
+            `【考试】${item.label} 进入失败：${entered.message || '平台未返回原因'}`
+          )
           lastActionAt = Date.now()
           continue
         }
@@ -508,7 +515,7 @@ export class ExamRunner {
       } catch (error) {
         lastActionAt = Date.now()
         this.onProgress?.(
-          `${item.label} 开考失败：${error instanceof Error ? error.message : String(error)}`
+          `【考试】${item.label} 开考失败：${error instanceof Error ? error.message : String(error)}`
         )
       }
     }
@@ -544,7 +551,9 @@ export class ExamRunner {
       await this.waitForSubmit(earliest, session.ksmxid)
       this.nextSubmitAt = null
 
-      this.onProgress?.(`交卷：${session.label}`)
+      this.onProgress?.(
+        `【考试】交卷 ${session.label}（已挂机 ${holdSeconds} 秒，题数 ${session.questionCount}）`
+      )
       const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
       active.lastSubmitAt = Date.now()
       session.submitAt = active.lastSubmitAt
@@ -580,12 +589,16 @@ export class ExamRunner {
       } catch (error) {
         session.settlement = null
         this.onProgress?.(
-          `结算失败：${session.label}，${error instanceof Error ? error.message : String(error)}`
+          `【考试】${session.label} 结算失败：${error instanceof Error ? error.message : String(error)}`
         )
       }
       session.settledAt = Date.now()
       session.stage = 'settled'
-      this.onProgress?.(`结算：${session.label}`)
+      this.onProgress?.(
+        session.settlement
+          ? `【考试】${session.label} 结算完成：${session.settlement.score} 分，${session.settlement.passed ? '合格' : '不合格'}`
+          : `【考试】${session.label} 结算未返回结果`
+      )
       this.saveState()
       this.emitRuntime()
     }
@@ -600,14 +613,14 @@ export class ExamRunner {
         session.repaired < this.options.maxRepairAttempts
       ) {
         if (await this.isPointTaskComplete(session.type)) {
-          this.onProgress?.(`${session.label} 对应任务已满，跳过补交`)
+          this.onProgress?.(`【考试】${session.label} 对应任务已满分，跳过补交`)
           session.saturated = true
           break
         }
 
         session.repaired += 1
         await waitUntil(active.lastSubmitAt + this.options.submitGapSeconds * 1000)
-        this.onProgress?.(`补交：${session.label} 第 ${session.repaired} 次`)
+        this.onProgress?.(`【考试】${session.label} 积分未到账，第 ${session.repaired} 次补交`)
         const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
         active.lastSubmitAt = Date.now()
         session.submitAt = active.lastSubmitAt
@@ -645,7 +658,7 @@ export class ExamRunner {
       active.reviewFinishedAt = session.verifiedAt
       this.activeSession = null
       this.nextSubmitAt = null
-      this.onProgress?.(`${session.label} 复核：${session.message}`)
+      this.onProgress?.(`【考试】${session.label} 复核：${session.message}`)
       this.saveState()
       this.emitRuntime()
     }
@@ -684,7 +697,7 @@ export class ExamRunner {
     const result = await ensureExamBank(
       this.client,
       this.options.bankId,
-      (message) => this.onProgress?.(`[题库] ${message}`),
+      (message) => this.onProgress?.(message),
       { signal: this.options.signal }
     )
     if (!result.ok) {
@@ -751,7 +764,9 @@ export class ExamRunner {
           }
 
           this.forcedSubmissions.add(session.ksmxid)
-          this.onProgress?.(`${session.label} 平台提示「${body.trim().slice(0, 20)}」，提前交卷`)
+          this.onProgress?.(
+            `【考试】${session.label} 平台提示「${body.trim().slice(0, 20)}」，提前交卷`
+          )
         })
         .catch(() => {
           // 心跳失败不阻断考试流程

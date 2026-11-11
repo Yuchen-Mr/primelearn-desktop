@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, Menu, Notification, Tray, safeStorage } from 'electron'
+﻿import { app, shell, BrowserWindow, ipcMain, Menu, Notification, Tray, safeStorage } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'node:fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -293,8 +293,12 @@ function createDailyScheduler(
       }
 
       const examSettings = settings.get()
-      if (!examSettings.bankId || !examSettings.paperId || !examSettings.readingArticleId) {
-        send('预设未完成（题库/可考试卷/阅读），本次不执行；请先在设置中补全')
+      const missing: string[] = []
+      if (!examSettings.bankId) missing.push('题库')
+      if (!examSettings.paperId) missing.push('可考试卷')
+      if (!examSettings.readingArticleId) missing.push('阅读文章')
+      if (missing.length > 0) {
+        send(`预设未完成：缺少${missing.join('、')}；本次不执行，请先在设置中补全`)
         // 配置缺失不算执行失败，不做退避
         return true
       }
@@ -323,11 +327,11 @@ function createDailyScheduler(
         .enabledCredentials()
         .filter((account) => !completedIds.has(account.id))
       if (credentials.length === 0) {
-        send('所有启用账号今日均已完成，本次无需执行')
+        send(`所有启用账号今日均已完成（${completedIds.size} 个），本次无需执行`)
         return true
       }
       if (signal.aborted) {
-        send('已停止，本次未开始账号')
+        send('已收到停止指令，本次未开始任何账号')
         return true
       }
 
@@ -353,7 +357,7 @@ function createDailyScheduler(
       // 第一步：串行登录 + 对齐题库；写操作密集，避免并发登录触发平台限流。
       for (const [index, account] of credentials.entries()) {
         if (signal.aborted) {
-          send('已停止，剩余账号本次不再执行')
+          send('已收到停止指令，剩余账号不再执行')
           break
         }
 
@@ -388,7 +392,10 @@ function createDailyScheduler(
           runtime.step(account.id, 'login', 'done', `登录成功：${login.userName}`)
 
           const accountLabel = login.userName || label
-          send('登录成功', accountLabel)
+          send(
+            `登录成功（当前题库：${firstIndex.bankName || '未知'}，今日 ${firstIndex.todayPoints} 分）`,
+            accountLabel
+          )
 
           if (examSettings.bankId) {
             runtime.step(
@@ -438,7 +445,7 @@ function createDailyScheduler(
       await Promise.all(
         prepared.map(async ({ account, label, client, accountKey, progressStore }) => {
           if (signal.aborted) {
-            send('已停止，未开始执行', label)
+            send('已收到停止指令，该账号未开始执行', label)
             return
           }
 
@@ -498,7 +505,12 @@ function createDailyScheduler(
               result.complete ? 'completed' : 'idle',
               result.complete ? '今日 7 项任务全部完成' : '今日任务未全部完成'
             )
-            send(result.complete ? '今日完成' : '今日未完成', label)
+            send(
+              result.complete
+                ? '今日完成：7 项任务全部达成'
+                : `今日未完成：${describeBoardGaps(result.board)}`,
+              label
+            )
 
             // 跑完补一次今日积分，界面上看到的是结算后的值。
             try {
@@ -531,6 +543,21 @@ function createDailyScheduler(
   // 不自动开始：应用打开只是待命，用户点「开始运行」才进入调度
   send('调度未启动，等待手动开始运行')
   return dailyScheduler
+}
+
+/** 列出任务板未完成项，形如「签到 0/1、练习时长 3/10」。 */
+function describeBoardGaps(board: {
+  items: Array<{ name: string; criterion: string; curAccumulate: number; maxAccumulate: number }>
+}): string {
+  const gaps = board.items
+    .filter((item) =>
+      item.criterion === 'CheckIn'
+        ? item.curAccumulate <= 0
+        : item.curAccumulate < item.maxAccumulate
+    )
+    .map((item) => `${item.name || item.criterion} ${item.curAccumulate}/${item.maxAccumulate}`)
+
+  return gaps.length > 0 ? gaps.join('、') : '任务板无缺口'
 }
 
 /** 时钟偏差告警阈值：超过 5 分钟提示校准。 */

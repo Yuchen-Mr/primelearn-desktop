@@ -1,4 +1,4 @@
-import { isVideoWindowOpen, type PlatformClient } from '../platform/client'
+﻿import { isVideoWindowOpen, type PlatformClient } from '../platform/client'
 import { answeredQuestionCount, isExamComplete, isTaskComplete } from '../platform/exam-planner'
 import { ExamRunner, type ExamRunnerOptions } from '../platform/exam-runner'
 import { todayKey, type ExamSessionStore } from '../platform/exam-session-store'
@@ -111,12 +111,16 @@ export class DailyOrchestrator {
       state.updatedAt = Date.now()
       this.options.store.save(state)
       phases.push({ phase, status, message })
-      this.onProgress?.(`${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}，${message}`)
+      this.onProgress?.(
+        message
+          ? `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}（${message}）`
+          : `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}`
+      )
       this.options.onStep?.(phase, status === 'completed' ? 'done' : status, message)
     }
 
     if (!this.options.skipLogin) {
-      this.onProgress?.('登录平台')
+      this.onProgress?.('开始登录平台')
       await this.client.login()
     }
 
@@ -168,7 +172,7 @@ export class DailyOrchestrator {
           accountKey: this.options.accountKey,
           store: this.options.examStore
         },
-        (message) => this.onProgress?.(`[考试] ${message}`)
+        (message) => this.onProgress?.(message)
       )
       const loop = await runner.run()
       board = loop.board
@@ -287,7 +291,7 @@ export class DailyOrchestrator {
     board: TaskBoard,
     dateKey: string
   ): DailyRunResult {
-    this.onProgress?.('已停止，剩余任务下次启动继续')
+    this.onProgress?.('已收到停止指令，剩余任务下次继续')
     state.complete = false
     state.updatedAt = Date.now()
     this.options.store.save(state)

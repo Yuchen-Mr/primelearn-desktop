@@ -1,4 +1,4 @@
-/** 题库切换只依赖这两个方法，单独抽出便于测试。 */
+﻿/** 题库切换只依赖这两个方法，单独抽出便于测试。 */
 export interface BankSwitchClient {
   refreshFirstIndex(): Promise<{ examTypeId: string; bankName: string }>
   saveExamBank(examTypeId: string): Promise<{ success: boolean; message: string }>
@@ -67,7 +67,7 @@ export async function ensureExamBank(
     return { ok: true, switched: false, message: `题库一致：${first.bankName || preset}` }
   }
 
-  log(`题库不一致（当前：${first.bankName || '未知'}），准备切换到预设题库`)
+  log(`题库不一致：当前「${first.bankName || '未知'}」，准备切换到预设题库`)
 
   let lastSavedMessage = ''
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -78,7 +78,7 @@ export async function ensureExamBank(
     const saved = await client.saveExamBank(preset)
     if (!saved.success) {
       lastSavedMessage = saved.message || '平台未返回原因'
-      log(`保存题库失败（${attempt}/${attempts}）：${lastSavedMessage}`)
+      log(`切换请求失败（第 ${attempt}/${attempts} 次）：${lastSavedMessage}`)
     }
 
     // 轮询等待生效；平台异步生效时比固定等待更快收敛
@@ -91,7 +91,7 @@ export async function ensureExamBank(
 
       const current = await client.refreshFirstIndex()
       if (isSameBank(current.examTypeId, preset)) {
-        log(`题库已切换：${current.bankName || preset}`)
+        log(`题库已切换为「${current.bankName || preset}」`)
         return { ok: true, switched: true, message: `已切换：${current.bankName || preset}` }
       }
     }
@@ -103,7 +103,7 @@ export async function ensureExamBank(
   }
 
   const detail = lastSavedMessage ? `；保存返回：${lastSavedMessage}` : ''
-  log(`题库校验失败（当前：${final.bankName || '未知'}）${detail}`)
+  log(`切换后复核仍不一致（当前「${final.bankName || '未知'}」）${detail}`)
   return {
     ok: false,
     switched: true,

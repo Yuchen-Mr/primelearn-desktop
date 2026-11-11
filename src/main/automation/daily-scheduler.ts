@@ -1,4 +1,4 @@
-import { todayKey } from '../platform/exam-session-store'
+﻿import { todayKey } from '../platform/exam-session-store'
 import { nextScanDelayMinutes } from './scan-policy'
 
 /** 触发来源：启动补跑 / 日切全量 / 周期扫描。 */
@@ -35,6 +35,7 @@ export class DailyScheduler {
   /** 默认未启动：应用打开不等于开始运行，必须由用户点击「开始运行」。 */
   private stopped = true
   private failedStreak = 0
+  private lastError = ''
   private lastDateKey = ''
 
   constructor(options: DailySchedulerOptions) {
@@ -75,7 +76,7 @@ export class DailyScheduler {
       }
 
       if (!(await this.options.isComplete())) {
-        this.log('检测到今日任务未完成，启动补跑')
+        this.log('检测到今日任务未完成，开始补跑')
         await this.execute('startup')
       }
     } catch (error) {
@@ -92,7 +93,7 @@ export class DailyScheduler {
 
     const delayMinutes = nextScanDelayMinutes(this.failedStreak, this.scanIntervalMinutes)
     if (this.failedStreak > 0) {
-      this.log(`上次执行失败，${delayMinutes} 分钟后重试`)
+      this.log(`上次执行失败（${this.lastError || '本轮无账号完成'}），${delayMinutes} 分钟后重试`)
     }
 
     if (this.timer) {
@@ -135,7 +136,7 @@ export class DailyScheduler {
 
   private async execute(trigger: SchedulerTrigger): Promise<void> {
     if (this.running) {
-      this.log('上一次任务尚未结束，跳过本次触发')
+      this.log('上一轮仍在执行，跳过本次扫描')
       return
     }
 
@@ -146,9 +147,11 @@ export class DailyScheduler {
     try {
       const ok = await this.options.run(trigger, this.controller.signal)
       this.failedStreak = ok ? 0 : this.failedStreak + 1
+      this.lastError = ok ? '' : '本轮无账号完成'
     } catch (error) {
       this.failedStreak += 1
-      this.log(`执行失败：${this.describe(error)}`)
+      this.lastError = this.describe(error)
+      this.log(`执行失败：${this.lastError}`)
     } finally {
       this.running = false
       this.controller = null
