@@ -375,40 +375,106 @@ async function loadReadingCategories(): Promise<void> {
   }
 }
 
-async function onReadingCategoryChange(): Promise<void> {
-  const category =
-    readingCategories.value.find(
-      (item) => item.knowledgeTypeId === settingsForm.readingCategoryId
-    ) ?? null
-  settingsForm.readingCategoryName = category?.name ?? ''
+/** 阅读预设选择弹窗状态。 */
+const readingPicker = reactive<{
+  open: boolean
+  kind: 'category' | 'child' | 'article'
+  title: string
+  query: string
+}>({ open: false, kind: 'category', title: '', query: '' })
+
+function matchesQuery(text: string): boolean {
+  return text.toLowerCase().includes(readingPicker.query.trim().toLowerCase())
+}
+
+const filteredReadingCategories = computed(() =>
+  readingCategories.value.filter((item) => matchesQuery(item.name || item.knowledgeTypeId))
+)
+const filteredReadingChildren = computed(() =>
+  readingChildrenList.value.filter((item) => matchesQuery(item.name || item.knowledgeTypeId))
+)
+const filteredReadingArticles = computed(() =>
+  readingArticlesList.value.filter((item) => matchesQuery(item.title || item.knowledgeSubjectId))
+)
+const pickerEmpty = computed(() => {
+  if (readingPicker.kind === 'category') {
+    return filteredReadingCategories.value.length === 0
+  }
+  if (readingPicker.kind === 'child') {
+    return filteredReadingChildren.value.length === 0
+  }
+  return filteredReadingArticles.value.length === 0
+})
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function openReadingPicker(kind: 'category' | 'child' | 'article'): Promise<void> {
+  if (!hasEnabledAccount.value) {
+    return
+  }
+  if (kind === 'category') {
+    if (readingCategories.value.length === 0) {
+      await loadReadingCategories()
+    }
+    if (readingCategories.value.length === 0) {
+      return
+    }
+  }
+  if (kind === 'child' && readingChildrenList.value.length === 0) {
+    return
+  }
+  if (kind === 'article' && readingArticlesList.value.length === 0) {
+    await loadReadingArticles()
+    if (readingArticlesList.value.length === 0) {
+      return
+    }
+  }
+
+  readingPicker.kind = kind
+  readingPicker.query = ''
+  readingPicker.title =
+    kind === 'category' ? '选择分类' : kind === 'child' ? '选择子分类' : '选择文章'
+  readingPicker.open = true
+}
+
+async function pickReadingCategory(item: KnowledgeCategoryDto): Promise<void> {
+  settingsForm.readingCategoryId = item.knowledgeTypeId
+  settingsForm.readingCategoryName = item.name
   settingsForm.readingSubCategoryId = ''
   settingsForm.readingSubCategoryName = ''
   settingsForm.readingArticleId = ''
   settingsForm.readingArticleTitle = ''
   readingChildrenList.value = []
   readingArticlesList.value = []
+  readingPicker.open = false
 
-  if (!category) {
-    return
-  }
-
-  const result = await window.api.settings.readingChildren(
-    category.knowledgeTypeId,
-    category.departmentId
-  )
+  const result = await window.api.settings.readingChildren(item.knowledgeTypeId, item.departmentId)
   readingChildrenList.value = result.ok ? result.data : []
-  await loadReadingArticles()
+  await wait(180)
+  if (readingChildrenList.value.length > 0) {
+    await openReadingPicker('child')
+  } else {
+    await openReadingPicker('article')
+  }
 }
 
-async function onReadingSubCategoryChange(): Promise<void> {
-  const sub =
-    readingChildrenList.value.find(
-      (item) => item.knowledgeTypeId === settingsForm.readingSubCategoryId
-    ) ?? null
-  settingsForm.readingSubCategoryName = sub?.name ?? ''
+async function pickReadingChild(item: KnowledgeCategoryDto): Promise<void> {
+  settingsForm.readingSubCategoryId = item.knowledgeTypeId
+  settingsForm.readingSubCategoryName = item.name
   settingsForm.readingArticleId = ''
   settingsForm.readingArticleTitle = ''
+  readingPicker.open = false
   await loadReadingArticles()
+  await wait(180)
+  await openReadingPicker('article')
+}
+
+function pickReadingArticle(item: KnowledgeArticleDto): void {
+  settingsForm.readingArticleId = item.knowledgeSubjectId
+  settingsForm.readingArticleTitle = item.title
+  readingPicker.open = false
 }
 
 async function loadReadingArticles(): Promise<void> {
@@ -434,13 +500,6 @@ async function loadReadingArticles(): Promise<void> {
     settingsForm.readingArticleId = ''
     settingsForm.readingArticleTitle = ''
   }
-}
-
-function onReadingArticleChange(): void {
-  const article = readingArticlesList.value.find(
-    (item) => item.knowledgeSubjectId === settingsForm.readingArticleId
-  )
-  settingsForm.readingArticleTitle = article?.title ?? ''
 }
 
 async function sendTestNotification(): Promise<void> {
@@ -814,86 +873,75 @@ async function saveSettings(): Promise<void> {
 
           <section v-else-if="settingsPane === 'reading'" class="pane">
             <p class="pane-lead">
-              按「一级分类 → 子分类 →
-              文章」选择每天阅读的文章，文章为必选。预设文章失效时，可开启下方回退。
+              按「分类 → 子分类 →
+              文章」选择每天阅读的文章；文章为必选。选完一级分类会自动进入下一步。
             </p>
 
-            <div v-if="hasEnabledAccount" class="pane-meta">
-              <span class="k">读取账号</span>
-              <span class="muted">{{ readingAccountName || '—' }}</span>
-              <button
-                class="btn ghost sm"
-                type="button"
-                :disabled="readingLoading"
-                @click="loadReadingCategories"
-              >
-                {{ readingLoading ? '读取中…' : '读取阅读分类' }}
+            <div v-if="!hasEnabledAccount" class="pick-empty">
+              请先添加并启用账号后再配置阅读预设。
+            </div>
+
+            <template v-else>
+              <div class="preset-card">
+                <div class="preset-head">
+                  <span class="k">当前阅读预设</span>
+                  <span class="pill" :class="settingsForm.readingArticleId ? 'done' : 'idle'">
+                    {{ settingsForm.readingArticleId ? '已设置' : '未设置' }}
+                  </span>
+                </div>
+                <div class="preset-title">
+                  {{
+                    selectedReadingArticle?.title ||
+                    settingsForm.readingArticleTitle ||
+                    '还没有设置阅读文章'
+                  }}
+                </div>
+                <div class="preset-sub">{{ readingPath }}</div>
+              </div>
+
+              <div class="pane-meta">
+                <span class="k">读取账号</span>
+                <b>{{ readingAccountName || '—' }}</b>
+              </div>
+
+              <p class="section-label">选择文章</p>
+
+              <button class="selector-row" type="button" @click="openReadingPicker('category')">
+                <span class="sel-label">分类</span>
+                <span class="sel-value" :class="{ placeholder: !settingsForm.readingCategoryId }">
+                  {{ settingsForm.readingCategoryName || '选择分类' }}
+                </span>
+                <span class="sel-arrow">›</span>
               </button>
-            </div>
 
-            <div v-if="hasEnabledAccount && readingError" class="pick-empty">
-              {{ readingError }}
-            </div>
-
-            <template v-if="hasEnabledAccount && readingCategories.length">
-              <div class="grid-2">
-                <div class="field">
-                  <label>一级分类</label>
-                  <select
-                    v-model="settingsForm.readingCategoryId"
-                    class="input"
-                    @change="onReadingCategoryChange"
-                  >
-                    <option value="">请选择</option>
-                    <option
-                      v-for="category in readingCategories"
-                      :key="category.knowledgeTypeId"
-                      :value="category.knowledgeTypeId"
-                    >
-                      {{ category.name || category.knowledgeTypeId }}
-                    </option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>子分类（可选）</label>
-                  <select
-                    v-model="settingsForm.readingSubCategoryId"
-                    class="input"
-                    :disabled="readingChildrenList.length === 0"
-                    @change="onReadingSubCategoryChange"
-                  >
-                    <option value="">不指定</option>
-                    <option
-                      v-for="sub in readingChildrenList"
-                      :key="sub.knowledgeTypeId"
-                      :value="sub.knowledgeTypeId"
-                    >
-                      {{ sub.name || sub.knowledgeTypeId }}
-                    </option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="field pane-field">
-                <label>文章</label>
-                <select
-                  v-model="settingsForm.readingArticleId"
-                  class="input"
-                  @change="onReadingArticleChange"
+              <button
+                v-if="readingChildrenList.length > 0"
+                class="selector-row"
+                type="button"
+                @click="openReadingPicker('child')"
+              >
+                <span class="sel-label">子分类</span>
+                <span
+                  class="sel-value"
+                  :class="{ placeholder: !settingsForm.readingSubCategoryId }"
                 >
-                  <option value="" disabled>请选择文章</option>
-                  <option
-                    v-for="article in readingArticlesList"
-                    :key="article.knowledgeSubjectId"
-                    :value="article.knowledgeSubjectId"
-                  >
-                    {{ article.title }}{{ article.style === 0 ? '' : '（PDF 文档）' }}
-                  </option>
-                </select>
-                <div v-if="!readingArticlesList.length" class="hintline">
-                  该分类下暂无文章，可换分类或稍后重试。
-                </div>
-              </div>
+                  {{ settingsForm.readingSubCategoryName || '选择子分类' }}
+                </span>
+                <span class="sel-arrow">›</span>
+              </button>
+
+              <button
+                v-if="settingsForm.readingCategoryId"
+                class="selector-row"
+                type="button"
+                @click="openReadingPicker('article')"
+              >
+                <span class="sel-label">文章</span>
+                <span class="sel-value" :class="{ placeholder: !settingsForm.readingArticleId }">
+                  {{ settingsForm.readingArticleTitle || '选择文章' }}
+                </span>
+                <span class="sel-arrow">›</span>
+              </button>
 
               <label class="checkbox">
                 <input v-model="settingsForm.readingFallback" type="checkbox" />
@@ -927,10 +975,9 @@ async function saveSettings(): Promise<void> {
                   <b>{{ selectedReadingArticle ? '可读' : '未选择' }}</b>
                 </div>
               </div>
+
+              <div v-if="readingError" class="pick-empty">{{ readingError }}</div>
             </template>
-            <div v-else-if="!hasEnabledAccount" class="pick-empty">
-              请先添加并启用账号后再配置阅读预设。
-            </div>
           </section>
 
           <section v-else-if="settingsPane === 'log'" class="pane">
@@ -979,6 +1026,60 @@ async function saveSettings(): Promise<void> {
           </button>
         </div>
       </footer>
+    </div>
+
+    <div v-if="readingPicker.open" class="picker-overlay" @click.self="readingPicker.open = false">
+      <div class="picker-modal">
+        <div class="picker-head">
+          <b>{{ readingPicker.title }}</b>
+          <button
+            class="icon-btn"
+            type="button"
+            aria-label="关闭"
+            @click="readingPicker.open = false"
+          >
+            ✕
+          </button>
+        </div>
+        <input v-model="readingPicker.query" class="input" placeholder="搜索" />
+        <div class="picker-list">
+          <template v-if="readingPicker.kind === 'category'">
+            <button
+              v-for="item in filteredReadingCategories"
+              :key="item.knowledgeTypeId"
+              class="picker-item"
+              type="button"
+              @click="pickReadingCategory(item)"
+            >
+              <span class="pn">{{ item.name || item.knowledgeTypeId }}</span>
+            </button>
+          </template>
+          <template v-else-if="readingPicker.kind === 'child'">
+            <button
+              v-for="item in filteredReadingChildren"
+              :key="item.knowledgeTypeId"
+              class="picker-item"
+              type="button"
+              @click="pickReadingChild(item)"
+            >
+              <span class="pn">{{ item.name || item.knowledgeTypeId }}</span>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              v-for="item in filteredReadingArticles"
+              :key="item.knowledgeSubjectId"
+              class="picker-item"
+              type="button"
+              @click="pickReadingArticle(item)"
+            >
+              <span class="pn">{{ item.title || item.knowledgeSubjectId }}</span>
+              <span v-if="item.style !== 0" class="meta">PDF 文档</span>
+            </button>
+          </template>
+          <div v-if="pickerEmpty" class="pick-empty">无匹配项</div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
