@@ -27,6 +27,7 @@ const COMMANDS = new Set([
   'knowledge',
   'articles',
   'courseware',
+  'esdt',
   'video',
   'all'
 ])
@@ -111,7 +112,7 @@ async function runTask(action: () => Promise<TaskOutcome>): Promise<void> {
 function printUsage(): void {
   console.log('用法：npm run probe -- <command> [--apply]')
   console.log(
-    '命令：login | board | papers | banks | study | mock | mobile | rounds | daily | checkin | knowledge | articles | courseware | video | all'
+    '命令：login | board | papers | banks | study | mock | mobile | rounds | daily | checkin | knowledge | articles | courseware | esdt | video | all'
   )
   console.log('--apply：真正执行写操作；不加时只读。')
   console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
@@ -122,6 +123,65 @@ function printUsage(): void {
     'daily 执行完整编排（视频→知识→考试→签到），支持 rounds 的全部参数，另加 --checkin-delay=300（秒）、--checkin-retries=5'
   )
   console.log('环境变量：PRIMELEARN_BASE_URL、PRIMELEARN_IDCARD、PRIMELEARN_PASSWORD')
+}
+
+/**
+ * 验证平台是否校验 Esdt v2 时间戳新鲜度。
+ * 做法：临时篡改 Date.now() 后发起只读请求，观察平台是否拒绝。
+ */
+async function probeEsdtTimestamps(client: PlatformClient): Promise<void> {
+  const offsets = [0, 60, 300, 600, 3600, 86_400, -3600, -86_400]
+  const realNow = Date.now
+  console.log('\n时间戳偏移 → 只读请求结果（正数=比真实时间快）')
+
+  for (const offsetSeconds of offsets) {
+    const offsetMs = offsetSeconds * 1000
+    try {
+      Date.now = () => realNow() + offsetMs
+      const board = await client.getTaskBoard()
+      const count = board.items.length
+      console.log(`  ${formatOffset(offsetSeconds)}：通过（任务板 ${count} 项）`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      console.log(`  ${formatOffset(offsetSeconds)}：被拒 → ${redactSensitive(message)}`)
+    } finally {
+      Date.now = realNow
+    }
+  }
+
+  // 写接口另测：把当前题库原样保存回去（幂等），观察时间戳是否被校验。
+  const currentBankId = client.getExamTypeId()
+  if (!currentBankId) {
+    console.log('\n未读取到当前题库 ID，跳过写接口测试。')
+    return
+  }
+
+  console.log('\n写接口（把当前题库原样保存，幂等）：')
+  for (const offsetSeconds of [0, 3600, 86_400]) {
+    const offsetMs = offsetSeconds * 1000
+    try {
+      Date.now = () => realNow() + offsetMs
+      const result = await client.saveExamBank(currentBankId)
+      console.log(
+        `  ${formatOffset(offsetSeconds)}：${result.success ? '通过' : '被拒'} → ${redactSensitive(result.message || '（无文案）')}`
+      )
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      console.log(`  ${formatOffset(offsetSeconds)}：被拒 → ${redactSensitive(message)}`)
+    } finally {
+      Date.now = realNow
+    }
+  }
+}
+
+function formatOffset(seconds: number): string {
+  if (seconds === 0) {
+    return '0 秒（基线）'
+  }
+
+  const abs = Math.abs(seconds)
+  const text = abs >= 3600 ? `${abs / 3600} 小时` : `${abs} 秒`
+  return seconds > 0 ? `+${text}` : `-${text}`
 }
 
 async function dumpCourseware(client: PlatformClient): Promise<void> {
@@ -520,6 +580,11 @@ async function main(): Promise<void> {
 
   if (command === 'courseware') {
     await dumpCourseware(client)
+    return
+  }
+
+  if (command === 'esdt') {
+    await probeEsdtTimestamps(client)
     return
   }
 
