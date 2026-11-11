@@ -70,7 +70,7 @@ function readProgress(accounts: AccountStore, dataDir: string): AccountProgressD
 /** 注册账号管理 IPC；只传摘要，明文凭据不出主进程。 */
 export function registerAccountIpc(
   accounts: AccountStore,
-  baseUrl: string,
+  getBaseUrl: () => string,
   dataDir: string,
   runtime: RuntimeRegistry
 ): void {
@@ -93,14 +93,14 @@ export function registerAccountIpc(
       if (!password) {
         return failure('INVALID_PASSWORD', '密码不能为空')
       }
-      if (!baseUrl) {
+      if (!getBaseUrl()) {
         return failure('NO_BASE_URL', '未配置平台地址，无法校验登录，账号未保存')
       }
 
       // 先做平台登录探测，探测失败直接返回，账号不落库。
       let login: LoginResult
       try {
-        const client = new PlatformClient({ baseUrl, idCard, password })
+        const client = new PlatformClient({ baseUrl: getBaseUrl(), idCard, password })
         login = (await client.login()).login
       } catch (error) {
         return failure('LOGIN_FAILED', `登录校验失败，账号未保存：${describe(error)}`)
@@ -166,7 +166,7 @@ export function registerAccountIpc(
       if (typeof id !== 'string') {
         return failure('INVALID_INPUT', '参数不正确')
       }
-      if (!baseUrl) {
+      if (!getBaseUrl()) {
         return failure('NO_BASE_URL', '未配置平台地址')
       }
 
@@ -177,7 +177,7 @@ export function registerAccountIpc(
 
       try {
         const client = new PlatformClient({
-          baseUrl,
+          baseUrl: getBaseUrl(),
           idCard: credentials.idCard,
           password: credentials.password
         })

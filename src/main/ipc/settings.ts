@@ -3,6 +3,7 @@ import {
   SCHEDULER_CHANNELS,
   SETTINGS_CHANNELS,
   type BankCatalogDto,
+  type ConnectionTestDto,
   type ExamBankDto,
   type ExamSettingsDto,
   type ExamStyleDto,
@@ -33,6 +34,14 @@ export interface ReadingReader {
   articles(categoryId: string): Promise<ReadingArticleListDto>
 }
 
+/** 平台连接相关能力。 */
+export interface PlatformGateway {
+  /** 当前生效的平台地址（设置优先，其次环境变量）。 */
+  getBaseUrl(): string
+  /** 用第一个启用账号测试指定地址能否登录。 */
+  testConnection(baseUrl: string): Promise<ConnectionTestDto>
+}
+
 function success<T>(data: T): IpcResult<T> {
   return { ok: true, data }
 }
@@ -45,8 +54,8 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function statusOf(scheduler: DailyScheduler | null): SchedulerStatusDto {
-  if (!scheduler) {
+function statusOf(scheduler: DailyScheduler | null, baseUrl: string): SchedulerStatusDto {
+  if (!scheduler || !baseUrl) {
     return { available: false, running: false, paused: false }
   }
 
@@ -61,7 +70,8 @@ export function registerSettingsIpc(
   banks: BankReader,
   reading: ReadingReader,
   logStore: RunLogStore,
-  logDir: string
+  logDir: string,
+  platform: PlatformGateway
 ): void {
   ipcMain.handle(SETTINGS_CHANNELS.get, () => success(settings.get()))
 
@@ -235,12 +245,29 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(SCHEDULER_CHANNELS.status, () => success(statusOf(getScheduler())))
+  ipcMain.handle(
+    SETTINGS_CHANNELS.testConnection,
+    async (_event, baseUrl: unknown): Promise<IpcResult<ConnectionTestDto>> => {
+      if (baseUrl !== undefined && typeof baseUrl !== 'string') {
+        return failure('INVALID_INPUT', '参数不正确')
+      }
+
+      try {
+        return success(await platform.testConnection(typeof baseUrl === 'string' ? baseUrl : ''))
+      } catch (error) {
+        return failure('CONNECTION_ERROR', describe(error))
+      }
+    }
+  )
+
+  ipcMain.handle(SCHEDULER_CHANNELS.status, () =>
+    success(statusOf(getScheduler(), platform.getBaseUrl()))
+  )
 
   ipcMain.handle(SCHEDULER_CHANNELS.start, () => {
     const scheduler = getScheduler()
-    if (!scheduler) {
-      return failure('NO_SCHEDULER', '未配置平台地址')
+    if (!scheduler || !platform.getBaseUrl()) {
+      return failure('NO_BASE_URL', '请先在设置中填写平台地址')
     }
 
     const current = settings.get()
@@ -249,7 +276,7 @@ export function registerSettingsIpc(
     }
 
     scheduler.start()
-    return success(statusOf(scheduler))
+    return success(statusOf(scheduler, platform.getBaseUrl()))
   })
 
   ipcMain.handle(SCHEDULER_CHANNELS.stop, () => {
@@ -259,6 +286,6 @@ export function registerSettingsIpc(
     }
 
     scheduler.stop()
-    return success(statusOf(scheduler))
+    return success(statusOf(scheduler, platform.getBaseUrl()))
   })
 }

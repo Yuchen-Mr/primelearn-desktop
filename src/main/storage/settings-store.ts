@@ -4,6 +4,7 @@ import type { ExamSettingsDto } from '../../shared/ipc'
 
 /** 默认运行计划，与 ExamRunConfig 的默认值保持一致。 */
 export const DEFAULT_EXAM_SETTINGS: ExamSettingsDto = {
+  baseUrl: '',
   maxSessions: 8,
   createGapMinutes: 2,
   submitGapMinutes: 2,
@@ -42,6 +43,20 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
   return Math.max(min, Math.min(max, Math.round(parsed)))
 }
 
+/** 平台地址规范化：去掉首尾空白与结尾斜杠；非 http(s) 视为无效并置空。 */
+export function normalizeBaseUrl(value: unknown): string {
+  if (typeof value !== 'string') {
+    return ''
+  }
+
+  const trimmed = value.trim().replace(/\/+$/, '')
+  if (!trimmed) {
+    return ''
+  }
+
+  return /^https?:\/\/[^\s]+$/i.test(trimmed) ? trimmed : ''
+}
+
 /** 把外部输入收敛成合法配置；越界值按上下限截断。 */
 export function normalizeExamSettings(
   input: Partial<ExamSettingsDto> | undefined
@@ -50,6 +65,7 @@ export function normalizeExamSettings(
   const sessions = source.maxSessions
 
   return {
+    baseUrl: normalizeBaseUrl(source.baseUrl),
     maxSessions: sessions === 2 || sessions === 4 ? sessions : 8,
     createGapMinutes: clamp(source.createGapMinutes, 1, 30, DEFAULT_EXAM_SETTINGS.createGapMinutes),
     submitGapMinutes: clamp(source.submitGapMinutes, 1, 30, DEFAULT_EXAM_SETTINGS.submitGapMinutes),

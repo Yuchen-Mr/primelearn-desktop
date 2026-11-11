@@ -210,17 +210,12 @@ function quitApp(): void {
 function createDailyScheduler(
   mainWindow: BrowserWindow,
   accounts: AccountStore,
-  baseUrl: string,
+  getBaseUrl: () => string,
   dataDir: string,
   runtime: RuntimeRegistry,
   settings: SettingsStore,
   logStore: RunLogStore
-): DailyScheduler | null {
-  if (!baseUrl) {
-    console.log('[调度] 未配置 PRIMELEARN_BASE_URL，跳过无人值守调度')
-    return null
-  }
-
+): DailyScheduler {
   const send = (message: string, account = ''): void => {
     const safeMessage = redactSensitive(message)
     const safeAccount = redactSensitive(account)
@@ -286,6 +281,12 @@ function createDailyScheduler(
       return true
     },
     run: async (_trigger, signal) => {
+      const baseUrl = getBaseUrl()
+      if (!baseUrl) {
+        send('未配置平台地址，本次不执行；请先在设置中填写平台地址')
+        return
+      }
+
       const credentials = accounts.enabledCredentials()
       if (credentials.length === 0) {
         send('没有启用的账号')
@@ -498,19 +499,21 @@ app.whenReady().then(() => {
   ipcMain.on('ping', () => console.log('pong'))
 
   loadDevEnv()
-  const baseUrl = process.env.PRIMELEARN_BASE_URL?.trim() ?? ''
   const dataDir = resolveDataDir()
   const accounts = new AccountStore(join(dataDir, 'accounts.json'), createSafeCipher())
   const runtime = new RuntimeRegistry()
   const settings = new SettingsStore(join(dataDir, 'settings.json'))
   settingsRef = settings
+  /** 当前生效的平台地址：设置里保存的优先，其次环境变量（开发用）。 */
+  const getBaseUrl = (): string =>
+    settings.get().baseUrl || (process.env.PRIMELEARN_BASE_URL?.trim() ?? '')
   const logStore = new RunLogStore(join(dataDir, 'logs'))
   logStore.prune(settings.get().logRetentionDays)
   // 请求/响应报文脱敏留档（单独目录，保留 7 天）
   const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
   httpArchive.prune(7)
   setHttpArchiveSink((entry) => httpArchive.append(entry))
-  registerAccountIpc(accounts, baseUrl, dataDir, runtime)
+  registerAccountIpc(accounts, getBaseUrl, dataDir, runtime)
   registerLogsIpc(logStore)
 
   /** 用第一个启用账号建一个已登录客户端；设置页读取题库/试卷共用。 */
@@ -518,6 +521,7 @@ app.whenReady().then(() => {
     client: PlatformClient
     accountName: string
   }> => {
+    const baseUrl = getBaseUrl()
     if (!baseUrl) {
       throw new Error('未配置平台地址')
     }
@@ -631,7 +635,7 @@ app.whenReady().then(() => {
   scheduler = createDailyScheduler(
     mainWindow,
     accounts,
-    baseUrl,
+    getBaseUrl,
     dataDir,
     runtime,
     settings,
@@ -644,7 +648,37 @@ app.whenReady().then(() => {
     bankReader,
     readingReader,
     logStore,
-    join(dataDir, 'logs')
+    join(dataDir, 'logs'),
+    {
+      getBaseUrl,
+      testConnection: async (candidate) => {
+        const target = candidate.trim() || getBaseUrl()
+        if (!target) {
+          return { ok: false, message: '未填写平台地址', userName: '' }
+        }
+
+        const [account] = accounts.enabledCredentials()
+        if (!account) {
+          return { ok: false, message: '没有启用的账号，无法测试', userName: '' }
+        }
+
+        try {
+          const client = new PlatformClient({
+            baseUrl: target,
+            idCard: account.idCard,
+            password: account.password
+          })
+          const { login } = await client.login()
+          return { ok: true, message: '连接成功', userName: login.userName }
+        } catch (error) {
+          return {
+            ok: false,
+            message: error instanceof Error ? error.message : String(error),
+            userName: ''
+          }
+        }
+      }
+    }
   )
   createTray()
 

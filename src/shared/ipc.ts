@@ -113,6 +113,8 @@ export interface AccountRuntimeDto {
 
 /** 运行计划设置；保存后对全部账号生效。 */
 export interface ExamSettingsDto {
+  /** 平台地址，形如 http://host:port；为空时回退环境变量。 */
+  baseUrl: string
   /** 单轮最多并行场次。 */
   maxSessions: 2 | 4 | 8
   createGapMinutes: number
@@ -197,6 +199,14 @@ export interface ExamPaperDto {
   paperName: string
   totalScore: number
   passingGrade: number
+}
+
+/** 平台地址连通性测试结果。 */
+export interface ConnectionTestDto {
+  ok: boolean
+  message: string
+  /** 登录成功时返回的平台用户姓名。 */
+  userName: string
 }
 
 /** 从平台读取的题库与试卷信息；用第一个启用账号读取。 */
@@ -287,6 +297,8 @@ export interface SettingsApi {
   testNotification(): Promise<IpcResult<{ shown: boolean }>>
   /** 打开日志目录。 */
   openLogDir(): Promise<IpcResult<{ opened: boolean }>>
+  /** 测试平台地址连通性（只登录，不执行任务）。 */
+  testConnection(baseUrl: string): Promise<IpcResult<ConnectionTestDto>>
 }
 
 /** 手动开始/停止调度 API。 */
@@ -334,7 +346,8 @@ export const SETTINGS_CHANNELS = {
   readingChildren: 'settings:readingChildren',
   readingArticles: 'settings:readingArticles',
   testNotification: 'settings:testNotification',
-  openLogDir: 'settings:openLogDir'
+  openLogDir: 'settings:openLogDir',
+  testConnection: 'settings:testConnection'
 } as const
 
 export const SCHEDULER_CHANNELS = {

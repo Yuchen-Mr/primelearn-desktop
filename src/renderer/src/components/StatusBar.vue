@@ -49,8 +49,7 @@ const emit = defineEmits<{
         class="btn sm"
         :class="schedulerState.paused ? 'primary' : 'stop'"
         type="button"
-        :disabled="!schedulerState.available"
-        :title="schedulerState.available ? '' : '未配置平台地址'"
+        :title="schedulerState.available ? '' : '请先在设置中填写平台地址'"
         @click.stop="emit('toggleRun')"
       >
         {{ schedulerState.paused ? '开始运行' : '停止运行' }}

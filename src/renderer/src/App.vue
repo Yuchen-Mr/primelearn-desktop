@@ -502,6 +502,13 @@ async function refreshScheduler(): Promise<void> {
 }
 
 async function toggleRun(): Promise<void> {
+  // 未配置平台地址时，引导到设置
+  if (!schedulerState.value.available) {
+    message.value = '请先在设置中填写平台地址'
+    showSettings.value = true
+    return
+  }
+
   if (schedulerState.value.paused) {
     // 开始前门禁：题库、可考试卷、阅读预设必须已设置
     const settingsResult = await window.api.settings.get()
@@ -548,6 +555,8 @@ function onSettingsSaved(settings: ExamSettingsDto): void {
   message.value = '设置已保存，对所有账号生效'
   pushLog('设置已保存，对所有账号生效')
   showSettings.value = false
+  // 平台地址可能刚被填写，刷新可用状态
+  void refreshScheduler()
 }
 
 function statusOf(account: AccountDto): { cls: string; text: string } {

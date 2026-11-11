@@ -21,6 +21,7 @@ const emit = defineEmits<{
 }>()
 
 const settingsForm = reactive<ExamSettingsDto>({
+  baseUrl: '',
   maxSessions: 8,
   createGapMinutes: 2,
   submitGapMinutes: 2,
@@ -44,7 +45,7 @@ const settingsForm = reactive<ExamSettingsDto>({
   notifyOnFailure: true,
   logRetentionDays: 14
 })
-const settingsPane = ref<'exam' | 'reading' | 'plan' | 'log'>('exam')
+const settingsPane = ref<'platform' | 'exam' | 'reading' | 'plan' | 'log'>('platform')
 const settingsSaving = ref(false)
 const paperInfo = ref<PaperPresetInfoDto | null>(null)
 const papersLoading = ref(false)
@@ -65,6 +66,8 @@ const readingLoading = ref(false)
 const readingError = ref('')
 const readingAccountName = ref('')
 const logActionMessage = ref('')
+const connectionTesting = ref(false)
+const connectionResult = ref<{ ok: boolean; message: string } | null>(null)
 /** 是否存在启用账号；没有则题库/阅读预设不可配置。 */
 const hasEnabledAccount = ref(false)
 
@@ -80,41 +83,28 @@ const studyTargetText = computed(() => {
   return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} 小时`
 })
 
-/** 选了题库但该题库没有可考试卷：禁止保存，避免运行时开不了考。 */
-const bankWithoutPapers = computed(
-  () => !!settingsForm.bankId && !!paperInfo.value && paperInfo.value.papers.length === 0
-)
-
-/** 可考试卷已读取但没有选中列表中的具体试卷：禁止保存（不再自动使用第一份）。 */
-const paperMissing = computed(() => {
-  const papers = paperInfo.value?.papers ?? []
-  if (papers.length === 0) {
-    return false
-  }
-  return !papers.some((paper) => paper.paperId === settingsForm.paperId)
-})
-
-/** 保存前校验：题库、可考试卷、阅读预设都必须设置。 */
+/** 保存前校验：只要求平台地址合法；预设完整性由「开始运行」把关。 */
 const validationMessage = computed(() => {
+  if (!settingsForm.baseUrl.trim()) {
+    return '请填写平台地址'
+  }
+  if (!/^https?:\/\/[^\s]+$/i.test(settingsForm.baseUrl.trim())) {
+    return '平台地址必须以 http:// 或 https:// 开头'
+  }
   if (!settingsForm.bankId) {
-    return '请选择题库'
+    return '可先保存；开始运行前需设置题库'
   }
-  if (bankWithoutPapers.value) {
-    return '该题库没有可考试卷，请先更换题库'
-  }
-  if (paperMissing.value) {
-    return '请选择一份可考试卷'
-  }
-  if (!settingsForm.readingCategoryId) {
-    return '请设置阅读预设（至少选择一级分类）'
+  if (!settingsForm.paperId) {
+    return '可先保存；开始运行前需选择可考试卷'
   }
   if (!settingsForm.readingArticleId) {
-    return '请选择一篇阅读文章'
+    return '可先保存；开始运行前需设置阅读文章'
   }
   return '配置完整 · 保存后对所有账号生效'
 })
+/** 只有平台地址缺失/非法时才禁止保存。 */
 const hasValidationError = computed(
-  () => validationMessage.value !== '配置完整 · 保存后对所有账号生效'
+  () => !settingsForm.baseUrl.trim() || !/^https?:\/\/[^\s]+$/i.test(settingsForm.baseUrl.trim())
 )
 
 /** 阅读预设：当前选中的文章与分类路径（用于预览）。 */
@@ -150,7 +140,8 @@ async function loadSettings(): Promise<void> {
   }
 
   Object.assign(settingsForm, result.data)
-  settingsPane.value = 'exam'
+  // 没配平台地址时优先引导到平台设置
+  settingsPane.value = result.data.baseUrl ? 'exam' : 'platform'
 
   // 预设数据依赖账号接口；没有启用账号时禁止配置
   const accountsResult = await window.api.accounts.list()
@@ -610,6 +601,37 @@ async function loadReadingArticles(): Promise<void> {
   }
 }
 
+async function testConnection(): Promise<void> {
+  const target = settingsForm.baseUrl.trim()
+  if (!target) {
+    connectionResult.value = { ok: false, message: '请先填写平台地址' }
+    return
+  }
+  if (!/^https?:\/\/[^\s]+$/i.test(target)) {
+    connectionResult.value = { ok: false, message: '地址必须以 http:// 或 https:// 开头' }
+    return
+  }
+
+  connectionTesting.value = true
+  connectionResult.value = null
+  try {
+    const result = await window.api.settings.testConnection(target)
+    if (!result.ok) {
+      connectionResult.value = { ok: false, message: result.error.message }
+      return
+    }
+
+    connectionResult.value = {
+      ok: result.data.ok,
+      message: result.data.ok
+        ? `连接成功${result.data.userName ? `（${result.data.userName}）` : ''}`
+        : result.data.message
+    }
+  } finally {
+    connectionTesting.value = false
+  }
+}
+
 async function sendTestNotification(): Promise<void> {
   const result = await window.api.settings.testNotification()
   logActionMessage.value = result.ok ? '测试通知已发送' : result.error.message
@@ -621,48 +643,12 @@ async function openLogDirAction(): Promise<void> {
 }
 
 async function saveSettings(): Promise<void> {
-  if (!settingsForm.bankId) {
-    emit('notify', '请选择题库')
+  if (!settingsForm.baseUrl.trim()) {
+    emit('notify', '请填写平台地址')
     return
   }
-
-  // 预设题库必须先确认有可考试卷，否则运行时开不了考
-  if (settingsForm.bankId) {
-    if (!paperInfo.value) {
-      await loadPapers(settingsForm.bankId)
-    }
-
-    if (papersError.value) {
-      emit('notify', papersError.value)
-      return
-    }
-
-    if (!paperInfo.value || paperInfo.value.papers.length === 0) {
-      emit('notify', '该题库没有可考试卷，请换一个题库再保存')
-      return
-    }
-
-    if (
-      settingsForm.paperId &&
-      !paperInfo.value.papers.some((paper) => paper.paperId === settingsForm.paperId)
-    ) {
-      settingsForm.paperId = ''
-      settingsForm.paperName = ''
-    }
-  }
-
-  if (paperMissing.value) {
-    emit('notify', '请选择一份可考试卷')
-    return
-  }
-
-  if (!settingsForm.readingCategoryId) {
-    emit('notify', '请设置阅读预设（至少选择一级分类）')
-    return
-  }
-
-  if (!settingsForm.readingArticleId) {
-    emit('notify', '请选择一篇阅读文章')
+  if (!/^https?:\/\/[^\s]+$/i.test(settingsForm.baseUrl.trim())) {
+    emit('notify', '平台地址必须以 http:// 或 https:// 开头')
     return
   }
 
@@ -694,6 +680,14 @@ async function saveSettings(): Promise<void> {
       </header>
       <div class="policy-body">
         <nav class="policy-nav" aria-label="设置分组">
+          <button
+            class="pn-item"
+            :class="{ active: settingsPane === 'platform' }"
+            type="button"
+            @click="settingsPane = 'platform'"
+          >
+            平台连接
+          </button>
           <button
             class="pn-item"
             :class="{ active: settingsPane === 'exam' }"
@@ -728,7 +722,41 @@ async function saveSettings(): Promise<void> {
           </button>
         </nav>
         <div class="policy-panes">
-          <section v-if="settingsPane === 'exam'" class="pane">
+          <section v-if="settingsPane === 'platform'" class="pane">
+            <p class="pane-lead">
+              填写考试平台地址（含端口），例如
+              <code>http://192.168.1.10:100</code>。保存后用于登录、任务执行与题库读取。
+            </p>
+
+            <div class="field">
+              <label>平台地址</label>
+              <input
+                v-model="settingsForm.baseUrl"
+                class="input"
+                type="text"
+                placeholder="http://host:port"
+                spellcheck="false"
+              />
+              <div class="hintline">必须以 http:// 或 https:// 开头；结尾斜杠会自动去掉。</div>
+            </div>
+
+            <div class="grid-2">
+              <button
+                class="btn"
+                type="button"
+                :disabled="connectionTesting"
+                @click="testConnection"
+              >
+                {{ connectionTesting ? '测试中…' : '测试连接' }}
+              </button>
+            </div>
+            <div v-if="connectionResult" class="hintline" :class="{ warn: !connectionResult.ok }">
+              {{ connectionResult.message }}
+            </div>
+            <div class="hintline">测试连接会用第一个启用账号登录一次，不执行任何任务。</div>
+          </section>
+
+          <section v-else-if="settingsPane === 'exam'" class="pane">
             <p class="pane-lead">
               按「单位 → 分类 → 年份 →
               题库」选择执行题库，再从该题库下选择一份可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
