@@ -65,6 +65,8 @@ const readingLoading = ref(false)
 const readingError = ref('')
 const readingAccountName = ref('')
 const logActionMessage = ref('')
+/** 是否存在启用账号；没有则题库/阅读预设不可配置。 */
+const hasEnabledAccount = ref(false)
 
 const sessionOptions = [
   { value: 2 as const, title: '2 场', desc: '每场约 60 分钟' },
@@ -126,6 +128,19 @@ async function loadSettings(): Promise<void> {
 
   Object.assign(settingsForm, result.data)
   settingsPane.value = 'exam'
+
+  // 预设数据依赖账号接口；没有启用账号时禁止配置
+  const accountsResult = await window.api.accounts.list()
+  hasEnabledAccount.value =
+    accountsResult.ok && accountsResult.data.some((account) => account.enabled)
+  if (!hasEnabledAccount.value) {
+    paperInfo.value = null
+    bankCatalog.value = null
+    bankError.value = ''
+    readingCategories.value = []
+    return
+  }
+
   // 只有已选题库才读取该题库的可考试卷；未选题库不读取当前题库
   if (settingsForm.bankId) {
     void loadPapers(settingsForm.bankId)
@@ -138,7 +153,7 @@ async function loadSettings(): Promise<void> {
 }
 
 async function loadBankCatalog(): Promise<void> {
-  if (bankLoading.value) {
+  if (bankLoading.value || !hasEnabledAccount.value) {
     return
   }
 
@@ -284,13 +299,13 @@ function selectPaper(paper: ExamPaperDto | null): void {
 
 function openReadingPane(): void {
   settingsPane.value = 'reading'
-  if (readingCategories.value.length === 0) {
+  if (hasEnabledAccount.value && readingCategories.value.length === 0) {
     void loadReadingCategories()
   }
 }
 
 async function loadReadingCategories(): Promise<void> {
-  if (readingLoading.value) {
+  if (readingLoading.value || !hasEnabledAccount.value) {
     return
   }
 
@@ -513,7 +528,7 @@ async function saveSettings(): Promise<void> {
               题库挂单位与分类下：先预设题库，再选它下面的可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
             </p>
 
-            <template v-if="bankCatalog">
+            <template v-if="hasEnabledAccount && bankCatalog">
               <div class="grid-3">
                 <div class="field">
                   <label>单位</label>
@@ -563,9 +578,9 @@ async function saveSettings(): Promise<void> {
                 保存后每次运行前都会校验：与平台当前题库不一致就自动切换，切换后复核；复核失败会继续重试。
               </div>
             </template>
-            <div v-else-if="bankError" class="pick-empty">{{ bankError }}</div>
+            <div v-else-if="hasEnabledAccount && bankError" class="pick-empty">{{ bankError }}</div>
 
-            <template v-if="settingsForm.bankId">
+            <template v-if="hasEnabledAccount && settingsForm.bankId">
               <div class="divider"></div>
 
               <div class="pick-group">
@@ -602,7 +617,8 @@ async function saveSettings(): Promise<void> {
               </div>
               <div v-else class="hintline warn">尚未选择可考试卷。</div>
             </template>
-            <div v-else class="hintline">请先选择题库，再选择可考试卷。</div>
+            <div v-else-if="hasEnabledAccount" class="hintline">请先选择题库，再选择可考试卷。</div>
+            <div v-else class="pick-empty">请先添加并启用账号后再配置题库与可考试卷。</div>
           </section>
 
           <section v-else-if="settingsPane === 'plan'" class="pane">
@@ -756,7 +772,7 @@ async function saveSettings(): Promise<void> {
               预设每日阅读的文章；不指定时按分类顺序取首篇可用文章。文章失效且开启回退时，会改读首篇。
             </p>
 
-            <div class="pane-meta">
+            <div v-if="hasEnabledAccount" class="pane-meta">
               <span class="k">读取账号</span>
               <span class="muted">{{ readingAccountName || '—' }}</span>
               <button
@@ -769,9 +785,11 @@ async function saveSettings(): Promise<void> {
               </button>
             </div>
 
-            <div v-if="readingError" class="pick-empty">{{ readingError }}</div>
+            <div v-if="hasEnabledAccount && readingError" class="pick-empty">
+              {{ readingError }}
+            </div>
 
-            <template v-if="readingCategories.length">
+            <template v-if="hasEnabledAccount && readingCategories.length">
               <div class="grid-2">
                 <div class="field">
                   <label>一级分类</label>
@@ -850,6 +868,9 @@ async function saveSettings(): Promise<void> {
                 </div>
               </div>
             </template>
+            <div v-else-if="!hasEnabledAccount" class="pick-empty">
+              请先添加并启用账号后再配置阅读预设。
+            </div>
           </section>
 
           <section v-else-if="settingsPane === 'log'" class="pane">
