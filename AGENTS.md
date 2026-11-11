@@ -21,6 +21,7 @@ npm run dev          # 开发
 npm run build        # 类型检查 + 构建
 npm run typecheck    # 主进程 + 渲染进程类型检查
 npm run lint         # ESLint
+npm run test         # 单元测试（node:test + tsx）
 npm run format       # Prettier
 ```
 
@@ -74,5 +75,6 @@ npm run format       # Prettier
 
 - 未确认 Supabase 授权契约前，不要自行接入授权服务。
 - 不要把平台请求、Cookie、明文凭据放到渲染进程。
-- 不要在未讨论前引入 ORM、状态同步方案或测试框架。
+- 不要在未讨论前引入 ORM 或状态同步方案。
+- 测试统一用 Node 内置 `node:test` + 已安装的 `tsx`（`npm test`），不要引入第二套测试框架；测试文件放 `src/main/**/*.test.ts`，优先覆盖 `platform` 里的纯逻辑（解析、排程、加密、切换）。
 - 不要为“以后可能用到”提前抽象；先完成当前功能。

@@ -33,6 +33,7 @@ npm run dev          # 开发（需 .env 中的 PRIMELEARN_BASE_URL）
 npm run build        # 类型检查 + 构建
 npm run typecheck    # 主进程 + 渲染进程类型检查
 npm run lint         # ESLint
+npm run test         # 单元测试（node:test + tsx）
 npm run format       # Prettier
 npm run probe        # 命令行联调（见 src/cli/probe.ts）
 
