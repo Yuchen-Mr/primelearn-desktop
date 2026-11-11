@@ -94,6 +94,26 @@ const paperMissing = computed(() => {
   return !papers.some((paper) => paper.paperId === settingsForm.paperId)
 })
 
+/** 保存前校验：题库、可考试卷、阅读预设都必须设置。 */
+const validationMessage = computed(() => {
+  if (!settingsForm.bankId) {
+    return '请选择题库'
+  }
+  if (bankWithoutPapers.value) {
+    return '该题库没有可考试卷，请先更换题库'
+  }
+  if (paperMissing.value) {
+    return '请选择一份可考试卷'
+  }
+  if (!settingsForm.readingCategoryId) {
+    return '请设置阅读预设（至少选择一级分类）'
+  }
+  return '配置完整 · 保存后对所有账号生效'
+})
+const hasValidationError = computed(
+  () => validationMessage.value !== '配置完整 · 保存后对所有账号生效'
+)
+
 /** 阅读预设：当前选中的文章与分类路径（用于预览）。 */
 const selectedReadingArticle = computed(
   () =>
@@ -431,6 +451,11 @@ async function openLogDirAction(): Promise<void> {
 }
 
 async function saveSettings(): Promise<void> {
+  if (!settingsForm.bankId) {
+    emit('notify', '请选择题库')
+    return
+  }
+
   // 预设题库必须先确认有可考试卷，否则运行时开不了考
   if (settingsForm.bankId) {
     if (!paperInfo.value) {
@@ -458,6 +483,11 @@ async function saveSettings(): Promise<void> {
 
   if (paperMissing.value) {
     emit('notify', '请选择一份可考试卷')
+    return
+  }
+
+  if (!settingsForm.readingCategoryId) {
+    emit('notify', '请设置阅读预设（至少选择一级分类）')
     return
   }
 
@@ -918,21 +948,13 @@ async function saveSettings(): Promise<void> {
         </div>
       </div>
       <footer class="modal-foot policy-foot">
-        <span class="note" :class="{ warn: bankWithoutPapers || paperMissing }">
-          {{
-            bankWithoutPapers
-              ? '该题库没有可考试卷，请先更换题库'
-              : paperMissing
-                ? '请选择一份可考试卷'
-                : '配置完整 · 保存后对所有账号生效'
-          }}
-        </span>
+        <span class="note" :class="{ warn: hasValidationError }">{{ validationMessage }}</span>
         <div class="acts">
           <button class="btn" type="button" @click="emit('close')">取消</button>
           <button
             class="btn primary"
             type="button"
-            :disabled="settingsSaving || bankWithoutPapers || paperMissing"
+            :disabled="settingsSaving || hasValidationError"
             @click="saveSettings"
           >
             {{ settingsSaving ? '保存中…' : '保存' }}
