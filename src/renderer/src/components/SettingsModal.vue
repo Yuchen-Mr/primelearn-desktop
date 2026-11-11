@@ -525,10 +525,17 @@ async function saveSettings(): Promise<void> {
         <div class="policy-panes">
           <section v-if="settingsPane === 'exam'" class="pane">
             <p class="pane-lead">
-              题库挂单位与分类下：先预设题库，再选它下面的可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
+              按「单位 → 分类 →
+              年份」筛选题库，再从该题库下选择一份可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
             </p>
 
             <template v-if="hasEnabledAccount && bankCatalog">
+              <div class="pane-meta">
+                <span class="k">读取账号</span>
+                <b>{{ bankCatalog.accountName || '—' }}</b>
+                <span class="muted">平台当前：{{ bankCatalog.currentBankName || '未选择' }}</span>
+              </div>
+
               <div class="grid-3">
                 <div class="field">
                   <label>单位</label>
@@ -769,7 +776,8 @@ async function saveSettings(): Promise<void> {
 
           <section v-else-if="settingsPane === 'reading'" class="pane">
             <p class="pane-lead">
-              预设每日阅读的文章；不指定时按分类顺序取首篇可用文章。文章失效且开启回退时，会改读首篇。
+              按「一级分类 → 子分类 →
+              文章」选择每天阅读的文章。未指定文章时，按分类顺序使用第一篇可用文章；预设文章失效时，可开启下方回退。
             </p>
 
             <div v-if="hasEnabledAccount" class="pane-meta">
@@ -844,13 +852,17 @@ async function saveSettings(): Promise<void> {
                     {{ article.title || article.knowledgeSubjectId }}
                   </option>
                 </select>
+                <div v-if="!readingArticlesList.length" class="hintline">
+                  该分类下暂无文章，可换分类或稍后重试。
+                </div>
               </div>
 
               <label class="checkbox">
                 <input v-model="settingsForm.readingFallback" type="checkbox" />
-                文章失效时回退到首篇可用文章
+                预设文章失效时，自动改读首篇可用文章
               </label>
 
+              <p class="section-label">文章预览</p>
               <div class="summary">
                 <div class="sum-row">
                   <span>标题</span>
