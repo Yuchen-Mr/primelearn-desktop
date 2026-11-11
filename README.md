@@ -29,7 +29,7 @@ src/
 ## 常用命令
 
 ```bash
-npm run dev          # 开发（需 .env 中的 PRIMELEARN_BASE_URL）
+npm run dev          # 开发（平台地址可在「设置 → 平台连接」里填，或写在 .env）
 npm run build        # 类型检查 + 构建
 npm run typecheck    # 主进程 + 渲染进程类型检查
 npm run lint         # ESLint
@@ -47,12 +47,12 @@ npm run build:win    # 打包 Windows 安装包（dist/PrimeLearn-<version>-setu
 
 复制 `.env.example` 为 `.env` 并填写（`.env` 已被忽略，不会提交）：
 
-| 变量                  | 说明                                         |
-| --------------------- | -------------------------------------------- |
-| `PRIMELEARN_BASE_URL` | 平台地址；未配置时跳过无人值守调度           |
-| `PRIMELEARN_IDCARD`   | 联调账号证件号（仅用于空库时初始化测试账号） |
-| `PRIMELEARN_PASSWORD` | 联调账号密码                                 |
-| `PRIMELEARN_DATA_DIR` | 数据目录，默认 `userData/data`               |
+| 变量                  | 说明                                                            |
+| --------------------- | --------------------------------------------------------------- |
+| `PRIMELEARN_BASE_URL` | 平台地址的**开发回退值**；正式使用请在「设置 → 平台连接」里填写 |
+| `PRIMELEARN_IDCARD`   | 联调账号证件号（仅用于空库时初始化测试账号）                    |
+| `PRIMELEARN_PASSWORD` | 联调账号密码                                                    |
+| `PRIMELEARN_DATA_DIR` | 数据目录，默认 `userData/data`                                  |
 
 联调可选：`PRIMELEARN_HOLD_SECONDS`、`PRIMELEARN_FORCED_SESSIONS`、`PRIMELEARN_CHECKIN_RETRIES`、`PRIMELEARN_CHECKIN_DELAY_SECONDS`。
 
