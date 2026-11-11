@@ -1,10 +1,8 @@
-export type SchedulerTrigger = 'startup' | 'daily' | 'video'
+import { todayKey } from '../platform/exam-session-store'
+import { nextScanDelayMinutes } from './scan-policy'
 
-export interface SchedulerTime {
-  hour: number
-  minute: number
-  trigger: SchedulerTrigger
-}
+/** 触发来源：启动补跑 / 日切全量 / 周期扫描。 */
+export type SchedulerTrigger = 'startup' | 'daily' | 'scan'
 
 export interface SchedulerStatus {
   running: boolean
@@ -12,43 +10,42 @@ export interface SchedulerStatus {
 }
 
 export interface DailySchedulerOptions {
-  run: (trigger: SchedulerTrigger, signal: AbortSignal) => Promise<void>
+  /** 执行一轮；返回 false 表示本轮失败（用于退避）。 */
+  run: (trigger: SchedulerTrigger, signal: AbortSignal) => Promise<boolean>
+  /** 今日是否全部完成；完成时周期扫描直接跳过。 */
   isComplete: () => Promise<boolean>
-  /** 默认 00:05 全量、21:00 补视频。 */
-  runAt?: SchedulerTime[]
+  /** 周期扫描间隔（分钟），默认 30。 */
+  scanIntervalMinutes?: number
   onLog?: (message: string) => void
   onStateChange?: (status: SchedulerStatus) => void
   now?: () => Date
 }
 
-const DEFAULT_TIMES: SchedulerTime[] = [
-  { hour: 0, minute: 5, trigger: 'daily' },
-  { hour: 21, minute: 0, trigger: 'video' }
-]
-
 /**
- * 每日调度：启动时补跑未完成任务，之后按 00:05 / 21:00 触发。
- * 同一时间只允许一个运行，避免重复开考；
+ * 周期扫描调度：启动补跑 + 每 N 分钟扫描未完成任务 + 日切自动全量。
+ * 同一时间只允许一个运行；失败按 2 的幂退避，避免平台异常时反复重试。
  * stop() 会中止未开始的账号与轮次，已开考的场次仍会正常交卷收尾。
  */
 export class DailyScheduler {
   private readonly options: DailySchedulerOptions
-  private readonly times: SchedulerTime[]
+  private readonly scanIntervalMinutes: number
   private timer: ReturnType<typeof setTimeout> | null = null
   private controller: AbortController | null = null
   private running = false
   private stopped = false
+  private failedStreak = 0
+  private lastDateKey = ''
 
   constructor(options: DailySchedulerOptions) {
     this.options = options
-    this.times = options.runAt ?? DEFAULT_TIMES
+    this.scanIntervalMinutes = Math.max(1, options.scanIntervalMinutes ?? 30)
   }
 
   start(): void {
     this.stopped = false
+    this.lastDateKey = this.currentDateKey()
     this.emitState()
     void this.catchUp()
-    this.scheduleNext()
   }
 
   stop(): void {
@@ -82,6 +79,8 @@ export class DailyScheduler {
       }
     } catch (error) {
       this.log(`启动补跑失败：${this.describe(error)}`)
+    } finally {
+      this.scheduleNext()
     }
   }
 
@@ -90,13 +89,47 @@ export class DailyScheduler {
       return
     }
 
-    const next = this.nextFire()
+    const delayMinutes = nextScanDelayMinutes(this.failedStreak, this.scanIntervalMinutes)
+    if (this.failedStreak > 0) {
+      this.log(`上次执行失败，${delayMinutes} 分钟后重试`)
+    }
+
+    if (this.timer) {
+      clearTimeout(this.timer)
+    }
+
     this.timer = setTimeout(
       () => {
-        void this.execute(next.trigger).finally(() => this.scheduleNext())
+        void this.tick().finally(() => this.scheduleNext())
       },
-      Math.max(1_000, next.delayMs)
+      delayMinutes * 60 * 1000
     )
+  }
+
+  /** 周期扫描：跨天按全量执行，否则仅在今日未完成时补跑。 */
+  private async tick(): Promise<void> {
+    if (this.stopped || this.running) {
+      return
+    }
+
+    const dateKey = this.currentDateKey()
+    const isNewDay = dateKey !== this.lastDateKey
+    if (isNewDay) {
+      this.lastDateKey = dateKey
+      this.failedStreak = 0
+    }
+
+    if (!isNewDay) {
+      try {
+        if (await this.options.isComplete()) {
+          return
+        }
+      } catch (error) {
+        this.log(`检查完成状态失败：${this.describe(error)}`)
+      }
+    }
+
+    await this.execute(isNewDay ? 'daily' : 'scan')
   }
 
   private async execute(trigger: SchedulerTrigger): Promise<void> {
@@ -110,8 +143,10 @@ export class DailyScheduler {
     this.emitState()
     this.log(`开始执行（${this.triggerLabel(trigger)}）`)
     try {
-      await this.options.run(trigger, this.controller.signal)
+      const ok = await this.options.run(trigger, this.controller.signal)
+      this.failedStreak = ok ? 0 : this.failedStreak + 1
     } catch (error) {
+      this.failedStreak += 1
       this.log(`执行失败：${this.describe(error)}`)
     } finally {
       this.running = false
@@ -120,29 +155,16 @@ export class DailyScheduler {
     }
   }
 
-  private nextFire(): { delayMs: number; trigger: SchedulerTrigger } {
-    const now = this.options.now?.() ?? new Date()
-    const candidates = this.times.map((item) => {
-      const fireAt = new Date(now)
-      fireAt.setHours(item.hour, item.minute, 0, 0)
-      if (fireAt.getTime() <= now.getTime()) {
-        fireAt.setDate(fireAt.getDate() + 1)
-      }
-
-      return { at: fireAt.getTime(), trigger: item.trigger }
-    })
-
-    candidates.sort((left, right) => left.at - right.at)
-    const first = candidates[0]
-    return { delayMs: first.at - now.getTime(), trigger: first.trigger }
+  private currentDateKey(): string {
+    return todayKey(this.options.now?.() ?? new Date())
   }
 
   private triggerLabel(trigger: SchedulerTrigger): string {
     if (trigger === 'daily') {
-      return '每日全量'
+      return '日切全量'
     }
 
-    return trigger === 'video' ? '视频补跑' : '启动补跑'
+    return trigger === 'scan' ? '周期扫描' : '启动补跑'
   }
 
   private emitState(): void {

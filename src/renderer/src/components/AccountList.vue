@@ -123,7 +123,7 @@ function planLabel(status: PlanRow['status']): string {
       <div>
         <span class="k">有缺口</span><b>{{ boardSummary.gapAccounts }} 个账号</b>
       </div>
-      <div class="right"><span class="k">下一轮</span><b>00:05 / 21:00</b></div>
+      <div class="right"><span class="k">下一轮</span><b>每 30 分钟扫描</b></div>
     </div>
 
     <div v-if="rows.length === 0" class="empty">

@@ -288,24 +288,50 @@ function createDailyScheduler(
       const baseUrl = getBaseUrl()
       if (!baseUrl) {
         send('未配置平台地址，本次不执行；请先在设置中填写平台地址')
-        return
-      }
-
-      const credentials = accounts.enabledCredentials()
-      if (credentials.length === 0) {
-        send('没有启用的账号')
-        return
-      }
-      if (signal.aborted) {
-        send('已停止，本次未开始账号')
-        return
+        // 配置缺失不算执行失败，不做退避
+        return true
       }
 
       const examSettings = settings.get()
       if (!examSettings.bankId || !examSettings.paperId || !examSettings.readingArticleId) {
         send('预设未完成（题库/可考试卷/阅读），本次不执行；请先在设置中补全')
-        return
+        // 配置缺失不算执行失败，不做退避
+        return true
       }
+
+      // 跳过今日已完成的账号，避免周期扫描重复开考
+      const dateKey = todayKey()
+      const completedIds = new Set(
+        accounts
+          .list()
+          .filter((item) => item.enabled && item.userId)
+          .filter((item) => {
+            const state = new DailyRunStore(
+              join(dataDir, 'daily-runs', `${storeFileKey(item.userId)}.json`)
+            ).load()
+            return (
+              !!state &&
+              state.accountKey === item.userId &&
+              state.dateKey === dateKey &&
+              state.complete
+            )
+          })
+          .map((item) => item.id)
+      )
+
+      const credentials = accounts
+        .enabledCredentials()
+        .filter((account) => !completedIds.has(account.id))
+      if (credentials.length === 0) {
+        send('所有启用账号今日均已完成，本次无需执行')
+        return true
+      }
+      if (signal.aborted) {
+        send('已停止，本次未开始账号')
+        return true
+      }
+
+      await warnIfClockSkewed(baseUrl, send)
 
       const gate = new WriteGate()
       const deadlineAt = computeRunDeadline()
@@ -401,6 +427,7 @@ function createDailyScheduler(
       }
 
       // 第二步：多账号并行执行；挂机等待并行，平台写请求由 gate 串行。
+      let anyCompleted = false
       await Promise.all(
         prepared.map(async ({ account, label, client, accountKey, progressStore }) => {
           if (signal.aborted) {
@@ -454,6 +481,9 @@ function createDailyScheduler(
               (message) => send(message, label)
             )
             const result = await orchestrator.run()
+            if (result.complete) {
+              anyCompleted = true
+            }
             accounts.markResult(account.id, result.complete ? '完成' : '未完成')
             runtime.finish(
               account.id,
@@ -483,12 +513,46 @@ function createDailyScheduler(
           }
         })
       )
+
+      // 至少有一个账号完成才算本轮成功，用于失败退避
+      return anyCompleted
     },
     onLog: send
   })
 
   dailyScheduler.start()
   return dailyScheduler
+}
+
+/** 时钟偏差告警阈值：超过 5 分钟提示校准。 */
+const CLOCK_SKEW_WARN_MS = 5 * 60 * 1000
+
+/** 读取平台服务器时间并与本机比对；偏差过大只告警，不阻止执行。 */
+async function warnIfClockSkewed(baseUrl: string, log: (message: string) => void): Promise<void> {
+  try {
+    const response = await fetch(new URL('/', baseUrl + '/'), {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000)
+    })
+    const header = response.headers.get('date')
+    if (!header) {
+      return
+    }
+
+    const serverTime = Date.parse(header)
+    if (!Number.isFinite(serverTime)) {
+      return
+    }
+
+    const skewMs = Math.abs(Date.now() - serverTime)
+    if (skewMs > CLOCK_SKEW_WARN_MS) {
+      const minutes = Math.round(skewMs / 60_000)
+      log(`本机时间与平台相差约 ${minutes} 分钟，可能影响日切与视频窗口判断，建议校准系统时间`)
+    }
+  } catch {
+    // 校时失败不影响执行
+  }
 }
 
 /** 账号库为空且 .env 里有账号时，用它初始化一个测试账号。 */
