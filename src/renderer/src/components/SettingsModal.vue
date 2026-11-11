@@ -207,6 +207,11 @@ function onBankYearChange(): void {
   }
 }
 
+function onBankSelect(event: Event): void {
+  const id = (event.target as HTMLSelectElement).value
+  selectBank(bankList.value.find((bank) => bank.examTypeId === id) ?? null)
+}
+
 function selectBank(bank: ExamBankDto | null): void {
   settingsForm.bankId = bank?.examTypeId ?? ''
   settingsForm.bankName = bank?.name ?? ''
@@ -370,37 +375,18 @@ async function saveSettings(): Promise<void> {
                 </div>
               </div>
 
-              <div class="pick-group">
-                <div class="pick-head">
-                  <span>题库</span>
-                  <span class="muted">{{ bankList.length }} 个</span>
-                </div>
-                <div class="pick-list">
-                  <label class="pick">
-                    <input
-                      type="radio"
-                      name="bank"
-                      :checked="!settingsForm.bankId"
-                      @change="selectBank(null)"
-                    />
-                    <span class="pn">不切换：沿用平台当前题库</span>
-                    <span class="meta">推荐</span>
-                  </label>
-                  <label v-for="bank in bankList" :key="bank.examTypeId" class="pick">
-                    <input
-                      type="radio"
-                      name="bank"
-                      :checked="settingsForm.bankId === bank.examTypeId"
-                      @change="selectBank(bank)"
-                    />
-                    <span class="pn">{{ bank.name || bank.examTypeId }}</span>
-                    <span class="meta">{{ bank.questionCount }} 题</span>
-                  </label>
-                  <div v-if="bankError" class="pick-empty">{{ bankError }}</div>
-                  <div v-else-if="bankLoading" class="pick-empty">正在读取题库目录…</div>
-                  <div v-else-if="bankList.length === 0" class="pick-empty">
-                    当前分类/年份下没有题库
-                  </div>
+              <div class="field pane-field">
+                <label>题库</label>
+                <select class="input" :value="settingsForm.bankId" @change="onBankSelect">
+                  <option value="">不切换：沿用平台当前题库</option>
+                  <option v-for="bank in bankList" :key="bank.examTypeId" :value="bank.examTypeId">
+                    {{ bank.name || bank.examTypeId }}（{{ bank.questionCount }} 题）
+                  </option>
+                </select>
+                <div v-if="bankError" class="hintline warn">{{ bankError }}</div>
+                <div v-else-if="bankLoading" class="hintline">正在读取题库目录…</div>
+                <div v-else-if="bankList.length === 0" class="hintline">
+                  当前分类/年份下没有题库
                 </div>
               </div>
               <div class="hintline">
@@ -410,15 +396,6 @@ async function saveSettings(): Promise<void> {
             <div v-else-if="bankError" class="pick-empty">{{ bankError }}</div>
 
             <div class="divider"></div>
-
-            <div class="pane-meta">
-              <span class="k">可考卷题库</span>
-              <b>{{
-                settingsForm.bankId
-                  ? settingsForm.bankName || settingsForm.bankId
-                  : paperInfo?.bankName || '未读取'
-              }}</b>
-            </div>
 
             <div class="pick-group">
               <div class="pick-head">
