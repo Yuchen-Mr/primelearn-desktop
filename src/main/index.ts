@@ -18,6 +18,7 @@ import {
   type PaperPresetInfoDto
 } from '../shared/ipc'
 import { classifyLogLevel, RunLogStore } from './logging/run-log-store'
+import { redactSensitive } from './logging/redact'
 import { PlatformClient } from './platform/client'
 import { ExamSessionStore, storeFileKey, todayKey } from './platform/exam-session-store'
 import { ProgressStore, createProgressSnapshot } from './platform/progress-store'
@@ -116,12 +117,14 @@ function createDailyScheduler(
   }
 
   const send = (message: string, account = ''): void => {
-    console.log(`[每日]${account ? `[${account}]` : ''} ${message}`)
+    const safeMessage = redactSensitive(message)
+    const safeAccount = redactSensitive(account)
+    console.log(`[每日]${safeAccount ? `[${safeAccount}]` : ''} ${safeMessage}`)
     const entry: DailyLogDto = {
       at: Date.now(),
-      level: classifyLogLevel(message),
-      account,
-      message
+      level: classifyLogLevel(safeMessage),
+      account: safeAccount,
+      message: safeMessage
     }
     logStore.append(entry)
     if (!mainWindow.isDestroyed()) {

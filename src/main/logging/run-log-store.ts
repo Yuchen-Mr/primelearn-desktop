@@ -9,6 +9,7 @@ import {
 import { join } from 'node:path'
 import type { DailyLogDto } from '../../shared/ipc'
 import { todayKey } from '../platform/exam-session-store'
+import { redactSensitive } from './redact'
 
 /** 按文案判断日志等级；平台返回的失败信息都带“失败/错误/异常”。 */
 export function classifyLogLevel(message: string): DailyLogDto['level'] {
@@ -32,8 +33,14 @@ export class RunLogStore {
   }
 
   append(entry: DailyLogDto): void {
+    // 落盘前统一脱敏，避免凭据/证件号/Cookie 进入日志文件。
+    const safe: DailyLogDto = {
+      ...entry,
+      account: redactSensitive(entry.account),
+      message: redactSensitive(entry.message)
+    }
     mkdirSync(this.dir, { recursive: true })
-    appendFileSync(join(this.dir, `${todayKey()}.jsonl`), `${JSON.stringify(entry)}\n`, 'utf8')
+    appendFileSync(join(this.dir, `${todayKey()}.jsonl`), `${JSON.stringify(safe)}\n`, 'utf8')
   }
 
   /** 读取指定日期的日志；默认今天，最多返回最近 limit 条。 */
@@ -53,7 +60,12 @@ export class RunLogStore {
     const result: DailyLogDto[] = []
     for (const line of lines.slice(-limit)) {
       try {
-        result.push(JSON.parse(line) as DailyLogDto)
+        const entry = JSON.parse(line) as DailyLogDto
+        result.push({
+          ...entry,
+          account: redactSensitive(entry.account),
+          message: redactSensitive(entry.message)
+        })
       } catch {
         // 单行损坏不影响其余日志
       }
