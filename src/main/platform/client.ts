@@ -393,6 +393,18 @@ export class PlatformClient {
     return all
   }
 
+  /** 读取文章接口原始响应（只读，联调取证用）。 */
+  async fetchKnowledgeArticlesRaw(
+    category: KnowledgeCategory,
+    page = 1,
+    rows = 20
+  ): Promise<string> {
+    const userId = this.requireUserId()
+    return this.http.get(
+      `/LearnManger/L_KnowledgeSubject/GetStudyOne?typeid=${encodeURIComponent(category.knowledgeTypeId)}&pid=${encodeURIComponent(userId)}&page=${page}&rows=${rows}`
+    )
+  }
+
   private async getCoursewareChildren(category: CoursewareCategory): Promise<CoursewareCategory[]> {
     const body = await this.http.get(
       `/LearnManger/L_CoursewareType/GetAllChildTypeOne?pid=${this.encryptedParam(category.id)}&did=${this.encryptedParam(category.parentId)}`

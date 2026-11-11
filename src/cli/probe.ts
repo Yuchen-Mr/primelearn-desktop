@@ -11,6 +11,7 @@ import {
 import { ExamRunner } from '../main/platform/exam-runner'
 import { ExamSessionStore, storeFileKey } from '../main/platform/exam-session-store'
 import type { TaskBoard, TaskOutcome } from '../main/platform/types'
+import { redactSensitive } from '../main/logging/redact'
 
 const COMMANDS = new Set([
   'login',
@@ -23,6 +24,7 @@ const COMMANDS = new Set([
   'daily',
   'checkin',
   'knowledge',
+  'articles',
   'video',
   'all'
 ])
@@ -107,7 +109,7 @@ async function runTask(action: () => Promise<TaskOutcome>): Promise<void> {
 function printUsage(): void {
   console.log('用法：npm run probe -- <command> [--apply]')
   console.log(
-    '命令：login | board | papers | study | mock | mobile | rounds | daily | checkin | knowledge | video | all'
+    '命令：login | board | papers | study | mock | mobile | rounds | daily | checkin | knowledge | articles | video | all'
   )
   console.log('--apply：真正执行写操作；不加时只读。')
   console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
@@ -118,6 +120,52 @@ function printUsage(): void {
     'daily 执行完整编排（视频→知识→考试→签到），支持 rounds 的全部参数，另加 --checkin-delay=300（秒）、--checkin-retries=5'
   )
   console.log('环境变量：PRIMELEARN_BASE_URL、PRIMELEARN_IDCARD、PRIMELEARN_PASSWORD')
+}
+
+async function dumpArticles(client: PlatformClient): Promise<void> {
+  const categories = await client.getKnowledgeTopCategories()
+  console.log(`\n一级分类：${categories.length} 个`)
+  let dumped = 0
+
+  for (const category of categories.slice(0, 3)) {
+    let targets = [category]
+    try {
+      const children = await client.getKnowledgeChildren(category)
+      if (children.length > 0) {
+        targets = children.slice(0, 3)
+      }
+    } catch {
+      // 子分类读取失败则直接用一级分类
+    }
+
+    for (const target of targets) {
+      const raw = await client.fetchKnowledgeArticlesRaw(target, 1, 20)
+      let count = 0
+      let keys: string[] = []
+      try {
+        const root = JSON.parse(raw) as { data?: unknown[] }
+        if (Array.isArray(root.data)) {
+          count = root.data.length
+          const first = root.data[0] as Record<string, unknown> | undefined
+          if (first) {
+            keys = Object.keys(first)
+          }
+        }
+      } catch {
+        // 非标准 JSON 时只打印原文
+      }
+
+      console.log(
+        `\n分类：${target.typeName || target.knowledgeTypeId}（${target.knowledgeTypeId}）`
+      )
+      console.log(`文章数：${count}；字段：${keys.join(', ') || '无法解析'}`)
+      console.log(`样例（脱敏、截断）：${redactSensitive(raw).slice(0, 1000)}`)
+      dumped += 1
+      if (dumped >= 4) {
+        return
+      }
+    }
+  }
 }
 
 function printRoundPlan(
@@ -280,6 +328,11 @@ async function main(): Promise<void> {
 
   if (command === 'papers') {
     printPapers(await client.getPapers())
+    return
+  }
+
+  if (command === 'articles') {
+    await dumpArticles(client)
     return
   }
 
