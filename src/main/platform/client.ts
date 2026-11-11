@@ -531,7 +531,18 @@ export class PlatformClient {
     year: string,
     departmentId: string
   ): Promise<ExamBankDto[]> {
-    const body = await this.http.postForm('/ExamManger/P_ExamType/GetExamTypeListExOne', {
+    const body = await this.fetchExamBanksRaw(unitIds, styleId, year, departmentId)
+    return parseExamBanks(body)
+  }
+
+  /** 题库列表原始响应（只读，联调取证用）。 */
+  async fetchExamBanksRaw(
+    unitIds: string,
+    styleId: number,
+    year: string,
+    departmentId: string
+  ): Promise<string> {
+    return this.http.postForm('/ExamManger/P_ExamType/GetExamTypeListExOne', {
       Year: year,
       Style: String(styleId),
       page: '1',
@@ -540,7 +551,6 @@ export class PlatformClient {
       unitids: this.encrypt(unitIds),
       cname: this.encrypt('')
     })
-    return parseExamBanks(body)
   }
 
   /** 保存题库（写入账号当前学习题库）。 */

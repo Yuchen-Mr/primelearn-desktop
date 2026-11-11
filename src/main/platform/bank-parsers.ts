@@ -49,7 +49,11 @@ export function parseExamBanks(text: string): ExamBankDto[] {
   return readDataArray(text, '题库列表').map((record) => ({
     examTypeId: readString(record, ['ExamTypeId', 'examTypeId']),
     name: readString(record, ['ExamTypeName', 'examTypeName']),
-    questionCount: readNumber(record, ['QuestionCount', 'questionCount'])
+    questionCount: readNumber(record, ['QuestionCount', 'questionCount']),
+    singleCount: readNumber(record, ['OneQuestionCount', 'oneQuestionCount']),
+    multipleCount: readNumber(record, ['MoreQuestionCount', 'moreQuestionCount']),
+    judgeCount: readNumber(record, ['CheckQuestionCount', 'checkQuestionCount']),
+    stateName: readString(record, ['StateName', 'stateName'])
   }))
 }
 

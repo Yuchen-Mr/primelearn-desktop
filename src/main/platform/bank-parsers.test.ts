@@ -36,10 +36,28 @@ test('parseExamYears 解析年份', () => {
 test('parseExamBanks 解析题库列表', () => {
   const text = JSON.stringify({
     success: true,
-    data: [{ ExamTypeId: 'g1', ExamTypeName: '刑法修正案十一', QuestionCount: 20 }]
+    data: [
+      {
+        ExamTypeId: 'g1',
+        ExamTypeName: '刑法修正案十一',
+        QuestionCount: 20,
+        OneQuestionCount: 10,
+        MoreQuestionCount: 6,
+        CheckQuestionCount: 4,
+        StateName: '正常'
+      }
+    ]
   })
   assert.deepEqual(parseExamBanks(text), [
-    { examTypeId: 'g1', name: '刑法修正案十一', questionCount: 20 }
+    {
+      examTypeId: 'g1',
+      name: '刑法修正案十一',
+      questionCount: 20,
+      singleCount: 10,
+      multipleCount: 6,
+      judgeCount: 4,
+      stateName: '正常'
+    }
   ])
 })
 

@@ -173,6 +173,14 @@ export interface ExamBankDto {
   examTypeId: string
   name: string
   questionCount: number
+  /** 单选题数。 */
+  singleCount: number
+  /** 多选题数。 */
+  multipleCount: number
+  /** 判断题数。 */
+  judgeCount: number
+  /** 平台题库状态文案（如“正常”）。 */
+  stateName: string
 }
 
 /** 题库目录入口：账号、平台当前题库与单位列表。 */

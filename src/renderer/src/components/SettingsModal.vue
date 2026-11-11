@@ -190,11 +190,6 @@ async function loadBankCatalog(): Promise<void> {
     }
 
     bankCatalog.value = result.data
-    const unit = result.data.units[0]
-    bankUnitId.value = unit?.unitId ?? ''
-    if (unit) {
-      await loadBankStyles(unit.unitId)
-    }
   } finally {
     bankLoading.value = false
   }
@@ -217,11 +212,6 @@ async function loadBankStyles(unitId: string): Promise<void> {
   }
 
   bankStyles.value = result.data
-  const style = result.data[0]
-  if (style) {
-    bankStyleId.value = style.styleId
-    await loadBankYears(unitId, style.styleId)
-  }
 }
 
 function departmentOf(styleId: number | null): string {
@@ -244,11 +234,6 @@ async function loadBankYears(unitId: string, styleId: number): Promise<void> {
   }
 
   bankYears.value = result.data
-  const year = result.data[0]
-  if (year) {
-    bankYear.value = year.year
-    await loadBankList(unitId, styleId, year.year)
-  }
 }
 
 async function loadBankList(unitId: string, styleId: number, year: string): Promise<void> {
@@ -266,25 +251,148 @@ async function loadBankList(unitId: string, styleId: number, year: string): Prom
   bankList.value = result.data
 }
 
-function onBankUnitChange(): void {
-  void loadBankStyles(bankUnitId.value)
+/** 题库选择弹窗状态。 */
+const bankPicker = reactive<{
+  open: boolean
+  kind: 'unit' | 'style' | 'year' | 'bank'
+  title: string
+  query: string
+}>({ open: false, kind: 'unit', title: '', query: '' })
+
+function bankMatches(text: string): boolean {
+  return text.toLowerCase().includes(bankPicker.query.trim().toLowerCase())
 }
 
-function onBankStyleChange(): void {
-  if (bankStyleId.value !== null) {
-    void loadBankYears(bankUnitId.value, bankStyleId.value)
+const filteredBankUnits = computed(() =>
+  (bankCatalog.value?.units ?? []).filter((item) => bankMatches(item.name || item.unitId))
+)
+const filteredBankStyles = computed(() =>
+  bankStyles.value.filter((item) => bankMatches(item.name || String(item.styleId)))
+)
+const filteredBankYears = computed(() =>
+  bankYears.value.filter((item) => bankMatches(item.name || item.year))
+)
+const filteredBankOptions = computed(() =>
+  bankList.value.filter((item) => bankMatches(item.name || item.examTypeId))
+)
+const bankPickerEmpty = computed(() => {
+  if (bankPicker.kind === 'unit') return filteredBankUnits.value.length === 0
+  if (bankPicker.kind === 'style') return filteredBankStyles.value.length === 0
+  if (bankPicker.kind === 'year') return filteredBankYears.value.length === 0
+  return filteredBankOptions.value.length === 0
+})
+
+const selectedUnitName = computed(
+  () =>
+    bankCatalog.value?.units.find((item) => item.unitId === bankUnitId.value)?.name ??
+    bankUnitId.value
+)
+const selectedStyleName = computed(
+  () =>
+    bankStyles.value.find((item) => item.styleId === bankStyleId.value)?.name ??
+    (bankStyleId.value === null ? '' : String(bankStyleId.value))
+)
+const selectedYearName = computed(() => bankYear.value)
+const selectedBankOption = computed(
+  () => bankList.value.find((item) => item.examTypeId === settingsForm.bankId) ?? null
+)
+const bankStage = computed(() => {
+  if (settingsForm.bankId) return 4
+  if (bankYear.value) return 3
+  if (bankStyleId.value !== null) return 2
+  if (bankUnitId.value) return 1
+  return 0
+})
+const bankAlignment = computed(() => {
+  if (!settingsForm.bankId) return { text: '未设置', cls: 'idle' }
+  if (settingsForm.bankId === (bankCatalog.value?.currentBankId ?? '')) {
+    return { text: '已对齐', cls: 'done' }
+  }
+  return { text: '执行前切换', cls: 'warn' }
+})
+
+async function openBankPicker(kind: 'unit' | 'style' | 'year' | 'bank'): Promise<void> {
+  if (!hasEnabledAccount.value) {
+    return
+  }
+  if (kind === 'unit' && !bankCatalog.value) {
+    await loadBankCatalog()
+    if (!bankCatalog.value) {
+      return
+    }
+  }
+  if (kind === 'style' && bankStyles.value.length === 0) return
+  if (kind === 'year' && bankYears.value.length === 0) return
+  if (kind === 'bank' && bankList.value.length === 0) return
+
+  bankPicker.kind = kind
+  bankPicker.query = ''
+  bankPicker.title =
+    kind === 'unit'
+      ? '选择单位'
+      : kind === 'style'
+        ? '选择分类'
+        : kind === 'year'
+          ? '选择年份'
+          : '选择题库'
+  bankPicker.open = true
+}
+
+function clearBankPreset(): void {
+  settingsForm.bankId = ''
+  settingsForm.bankName = ''
+  settingsForm.paperId = ''
+  settingsForm.paperName = ''
+  paperInfo.value = null
+}
+
+async function pickBankUnit(item: { unitId: string; name: string }): Promise<void> {
+  bankUnitId.value = item.unitId
+  bankStyleId.value = null
+  bankYear.value = ''
+  bankStyles.value = []
+  bankYears.value = []
+  bankList.value = []
+  clearBankPreset()
+  bankPicker.open = false
+  await loadBankStyles(item.unitId)
+  await wait(180)
+  if (bankStyles.value.length > 0) {
+    await openBankPicker('style')
   }
 }
 
-function onBankYearChange(): void {
-  if (bankStyleId.value !== null) {
-    void loadBankList(bankUnitId.value, bankStyleId.value, bankYear.value)
+async function pickBankStyle(item: { styleId: number; name: string }): Promise<void> {
+  bankStyleId.value = item.styleId
+  bankYear.value = ''
+  bankYears.value = []
+  bankList.value = []
+  clearBankPreset()
+  bankPicker.open = false
+  await loadBankYears(bankUnitId.value, item.styleId)
+  await wait(180)
+  if (bankYears.value.length > 0) {
+    await openBankPicker('year')
   }
 }
 
-function onBankSelect(event: Event): void {
-  const id = (event.target as HTMLSelectElement).value
-  selectBank(bankList.value.find((bank) => bank.examTypeId === id) ?? null)
+async function pickBankYear(item: { year: string; name: string }): Promise<void> {
+  bankYear.value = item.year
+  bankList.value = []
+  clearBankPreset()
+  bankPicker.open = false
+  if (bankStyleId.value !== null) {
+    await loadBankList(bankUnitId.value, bankStyleId.value, item.year)
+  }
+  await wait(180)
+  if (bankList.value.length > 0) {
+    await openBankPicker('bank')
+  }
+}
+
+function pickBankOption(item: ExamBankDto): void {
+  selectBank(item)
+  bankPicker.open = false
 }
 
 function selectBank(bank: ExamBankDto | null): void {
@@ -622,107 +730,169 @@ async function saveSettings(): Promise<void> {
         <div class="policy-panes">
           <section v-if="settingsPane === 'exam'" class="pane">
             <p class="pane-lead">
-              按「单位 → 分类 →
-              年份」筛选题库，再从该题库下选择一份可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
+              按「单位 → 分类 → 年份 →
+              题库」选择执行题库，再从该题库下选择一份可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
             </p>
 
-            <template v-if="hasEnabledAccount && bankCatalog">
-              <div class="pane-meta">
+            <div v-if="!hasEnabledAccount" class="pick-empty">
+              请先添加并启用账号后再配置题库与可考试卷。
+            </div>
+
+            <template v-else>
+              <div class="preset-card">
+                <div class="preset-head">
+                  <span class="k">当前题库预设</span>
+                  <span class="pill" :class="bankAlignment.cls">{{ bankAlignment.text }}</span>
+                </div>
+                <div class="preset-title">{{ settingsForm.bankName || '还没有设置题库预设' }}</div>
+                <div class="preset-sub">当前题库：{{ bankCatalog?.currentBankName || '未知' }}</div>
+              </div>
+
+              <div v-if="bankCatalog" class="pane-meta">
                 <span class="k">读取账号</span>
                 <b>{{ bankCatalog.accountName || '—' }}</b>
                 <span class="muted">平台当前：{{ bankCatalog.currentBankName || '未选择' }}</span>
               </div>
 
-              <div class="grid-3">
-                <div class="field">
-                  <label>单位</label>
-                  <select v-model="bankUnitId" class="input" @change="onBankUnitChange">
-                    <option
-                      v-for="unit in bankCatalog.units"
-                      :key="unit.unitId"
-                      :value="unit.unitId"
+              <div class="stepbar">
+                <template v-for="(label, index) in ['单位', '分类', '年份', '题库']" :key="label">
+                  <div class="step-node">
+                    <span
+                      class="step-dot"
+                      :class="{ done: bankStage > index, active: bankStage === index }"
                     >
-                      {{ unit.name || unit.unitId }}
-                    </option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>分类</label>
-                  <select v-model="bankStyleId" class="input" @change="onBankStyleChange">
-                    <option v-for="style in bankStyles" :key="style.styleId" :value="style.styleId">
-                      {{ style.name || style.styleId }}
-                    </option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>年份</label>
-                  <select v-model="bankYear" class="input" @change="onBankYearChange">
-                    <option v-for="year in bankYears" :key="year.year" :value="year.year">
-                      {{ year.name || year.year }}
-                    </option>
-                  </select>
-                </div>
+                      {{ bankStage > index ? '✓' : index + 1 }}
+                    </span>
+                    <span class="step-label" :class="{ done: bankStage > index }">{{ label }}</span>
+                  </div>
+                  <span
+                    v-if="index < 3"
+                    class="step-line"
+                    :class="{ done: bankStage > index + 1 }"
+                  ></span>
+                </template>
               </div>
 
-              <div class="field pane-field">
-                <label>题库</label>
-                <select class="input" :value="settingsForm.bankId" @change="onBankSelect">
-                  <option value="" disabled>请选择题库</option>
-                  <option v-for="bank in bankList" :key="bank.examTypeId" :value="bank.examTypeId">
-                    {{ bank.name || bank.examTypeId }}（{{ bank.questionCount }} 题）
-                  </option>
-                </select>
-                <div v-if="bankError" class="hintline warn">{{ bankError }}</div>
-                <div v-else-if="bankLoading" class="hintline">正在读取题库目录…</div>
-                <div v-else-if="bankList.length === 0" class="hintline">
-                  当前分类/年份下没有题库
-                </div>
-              </div>
-              <div class="hintline">
-                保存后每次运行前都会校验：与平台当前题库不一致就自动切换，切换后复核；复核失败会继续重试。
-              </div>
-            </template>
-            <div v-else-if="hasEnabledAccount && bankError" class="pick-empty">{{ bankError }}</div>
+              <p class="section-label">选择题库</p>
 
-            <template v-if="hasEnabledAccount && settingsForm.bankId">
-              <div class="divider"></div>
+              <button class="selector-row" type="button" @click="openBankPicker('unit')">
+                <span class="sel-label">单位</span>
+                <span class="sel-value" :class="{ placeholder: !bankUnitId }">{{
+                  bankUnitId ? selectedUnitName : '选择单位'
+                }}</span>
+                <span class="sel-arrow">›</span>
+              </button>
 
-              <div class="pick-group">
-                <div class="pick-head">
-                  <span>可考试卷</span>
-                  <span class="muted">{{
-                    paperInfo ? `${paperInfo.papers.length} 份` : '未读取'
-                  }}</span>
-                </div>
-                <div class="pick-list">
-                  <label v-for="paper in paperInfo?.papers ?? []" :key="paper.paperId" class="pick">
-                    <input
-                      type="radio"
-                      name="paper"
-                      :checked="settingsForm.paperId === paper.paperId"
-                      @change="selectPaper(paper)"
-                    />
-                    <span class="pn">{{ paper.paperName }}</span>
-                    <span class="meta"
-                      >总分 {{ paper.totalScore }} · 及格 {{ paper.passingGrade }}</span
+              <button
+                v-if="bankUnitId"
+                class="selector-row"
+                type="button"
+                @click="openBankPicker('style')"
+              >
+                <span class="sel-label">分类</span>
+                <span class="sel-value" :class="{ placeholder: bankStyleId === null }">{{
+                  bankStyleId !== null ? selectedStyleName : '选择分类'
+                }}</span>
+                <span class="sel-arrow">›</span>
+              </button>
+
+              <button
+                v-if="bankStyleId !== null"
+                class="selector-row"
+                type="button"
+                @click="openBankPicker('year')"
+              >
+                <span class="sel-label">年份</span>
+                <span class="sel-value" :class="{ placeholder: !bankYear }">{{
+                  bankYear || '选择年份'
+                }}</span>
+                <span class="sel-arrow">›</span>
+              </button>
+
+              <button
+                v-if="bankYear"
+                class="selector-row"
+                type="button"
+                @click="openBankPicker('bank')"
+              >
+                <span class="sel-label">题库</span>
+                <span class="sel-value" :class="{ placeholder: !settingsForm.bankId }">{{
+                  settingsForm.bankName || '选择题库'
+                }}</span>
+                <span class="sel-arrow">›</span>
+              </button>
+
+              <div v-if="bankError" class="pick-empty">{{ bankError }}</div>
+              <div v-else-if="bankLoading" class="hintline">正在读取题库目录…</div>
+
+              <template v-if="settingsForm.bankId">
+                <p class="section-label">题库详情</p>
+                <div class="preset-card">
+                  <div class="preset-head">
+                    <b>{{ settingsForm.bankName }}</b>
+                    <span class="pill idle">
+                      {{
+                        selectedBankOption
+                          ? `${selectedBankOption.questionCount} 题 · ${selectedBankOption.stateName || '—'}`
+                          : '已选择'
+                      }}
+                    </span>
+                  </div>
+                  <div class="preset-sub">
+                    {{
+                      [
+                        selectedUnitName,
+                        selectedStyleName,
+                        selectedYearName ? `${selectedYearName} 年` : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' / ') || '—'
+                    }}
+                  </div>
+                  <div v-if="selectedBankOption" class="hintline">
+                    总 {{ selectedBankOption.questionCount }} 题 · 单选
+                    {{ selectedBankOption.singleCount }} · 多选
+                    {{ selectedBankOption.multipleCount }} · 判断
+                    {{ selectedBankOption.judgeCount }}
+                  </div>
+
+                  <p class="section-label">可考试卷</p>
+                  <div class="pick-list">
+                    <label
+                      v-for="paper in paperInfo?.papers ?? []"
+                      :key="paper.paperId"
+                      class="pick"
                     >
-                  </label>
-                  <div v-if="papersError" class="pick-empty">{{ papersError }}</div>
-                  <div v-else-if="papersLoading" class="pick-empty">正在读取可考试卷…</div>
-                  <div v-else-if="paperInfo && paperInfo.papers.length === 0" class="pick-empty">
-                    该题库没有可考试卷，运行时会无法开考
+                      <input
+                        type="radio"
+                        name="paper"
+                        :checked="settingsForm.paperId === paper.paperId"
+                        @change="selectPaper(paper)"
+                      />
+                      <span class="pn">{{ paper.paperName }}</span>
+                      <span class="meta"
+                        >总分 {{ paper.totalScore }} · 及格 {{ paper.passingGrade }}</span
+                      >
+                    </label>
+                    <div v-if="papersError" class="pick-empty">{{ papersError }}</div>
+                    <div v-else-if="papersLoading" class="pick-empty">正在读取可考试卷…</div>
+                    <div v-else-if="paperInfo && paperInfo.papers.length === 0" class="pick-empty">
+                      该题库没有可考试卷，运行时会无法开考
+                    </div>
+                    <div v-else-if="!paperInfo" class="pick-empty">尚未读取可考试卷</div>
                   </div>
                 </div>
-              </div>
 
-              <div class="hintline">试卷列表不含题数，只有进考场后才显示；请选择一份可考试卷。</div>
-              <div v-if="settingsForm.paperId" class="hintline">
-                当前预设：{{ settingsForm.paperName || settingsForm.paperId }}
-              </div>
-              <div v-else class="hintline warn">尚未选择可考试卷。</div>
+                <div v-if="paperInfo && paperInfo.papers.length > 1" class="hintline">
+                  共 {{ paperInfo.papers.length }} 份，请选择一份。
+                </div>
+                <div v-else-if="settingsForm.paperId" class="hintline">
+                  当前预设：{{ settingsForm.paperName || settingsForm.paperId }}
+                </div>
+                <div v-else class="hintline warn">请选择一份可考试卷。</div>
+              </template>
+              <div v-else class="hintline">请依次选择单位、分类、年份和题库。</div>
             </template>
-            <div v-else-if="hasEnabledAccount" class="hintline">请先选择题库，再选择可考试卷。</div>
-            <div v-else class="pick-empty">请先添加并启用账号后再配置题库与可考试卷。</div>
           </section>
 
           <section v-else-if="settingsPane === 'plan'" class="pane">
@@ -1078,6 +1248,66 @@ async function saveSettings(): Promise<void> {
             </button>
           </template>
           <div v-if="pickerEmpty" class="pick-empty">无匹配项</div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="bankPicker.open" class="picker-overlay" @click.self="bankPicker.open = false">
+      <div class="picker-modal">
+        <div class="picker-head">
+          <b>{{ bankPicker.title }}</b>
+          <button class="icon-btn" type="button" aria-label="关闭" @click="bankPicker.open = false">
+            ✕
+          </button>
+        </div>
+        <input v-model="bankPicker.query" class="input" placeholder="搜索" />
+        <div class="picker-list">
+          <template v-if="bankPicker.kind === 'unit'">
+            <button
+              v-for="item in filteredBankUnits"
+              :key="item.unitId"
+              class="picker-item"
+              type="button"
+              @click="pickBankUnit(item)"
+            >
+              <span class="pn">{{ item.name || item.unitId }}</span>
+            </button>
+          </template>
+          <template v-else-if="bankPicker.kind === 'style'">
+            <button
+              v-for="item in filteredBankStyles"
+              :key="item.styleId"
+              class="picker-item"
+              type="button"
+              @click="pickBankStyle(item)"
+            >
+              <span class="pn">{{ item.name || item.styleId }}</span>
+            </button>
+          </template>
+          <template v-else-if="bankPicker.kind === 'year'">
+            <button
+              v-for="item in filteredBankYears"
+              :key="item.year"
+              class="picker-item"
+              type="button"
+              @click="pickBankYear(item)"
+            >
+              <span class="pn">{{ item.name || item.year }}</span>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              v-for="item in filteredBankOptions"
+              :key="item.examTypeId"
+              class="picker-item"
+              type="button"
+              @click="pickBankOption(item)"
+            >
+              <span class="pn">{{ item.name || item.examTypeId }}</span>
+              <span class="meta">{{ item.questionCount }} 题</span>
+            </button>
+          </template>
+          <div v-if="bankPickerEmpty" class="pick-empty">无匹配项</div>
         </div>
       </div>
     </div>

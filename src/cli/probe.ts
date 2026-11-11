@@ -17,6 +17,7 @@ const COMMANDS = new Set([
   'login',
   'board',
   'papers',
+  'banks',
   'study',
   'mock',
   'mobile',
@@ -110,7 +111,7 @@ async function runTask(action: () => Promise<TaskOutcome>): Promise<void> {
 function printUsage(): void {
   console.log('用法：npm run probe -- <command> [--apply]')
   console.log(
-    '命令：login | board | papers | study | mock | mobile | rounds | daily | checkin | knowledge | articles | video | all'
+    '命令：login | board | papers | banks | study | mock | mobile | rounds | daily | checkin | knowledge | articles | courseware | video | all'
   )
   console.log('--apply：真正执行写操作；不加时只读。')
   console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
@@ -232,6 +233,48 @@ async function dumpCourseware(client: PlatformClient): Promise<void> {
   console.log('=== file/type/style/url/path 等字段取值 ===')
   for (const [key, values] of interesting) {
     console.log(`  ${key} = ${Array.from(values).slice(0, 8).join(' | ') || '(空)'}`)
+  }
+}
+
+async function dumpBanks(client: PlatformClient): Promise<void> {
+  const units = await client.getExamUnits()
+  console.log(`\n单位：${units.length} 个`)
+  if (units.length === 0) {
+    return
+  }
+  const unit = units[0]
+  const unitIds = units.map((item) => item.unitId).join(',')
+  const styles = await client.getExamStyles(unit.unitId)
+  console.log(`单位「${unit.name}」分类：${styles.length} 个`)
+  if (styles.length === 0) {
+    return
+  }
+  const style = styles[0]
+  const years = await client.getExamYears(unitIds, style.styleId, style.departmentId)
+  console.log(`分类「${style.name}」年份：${years.length} 个`)
+  if (years.length === 0) {
+    return
+  }
+  const year = years[0]
+  const raw = await client.fetchExamBanksRaw(unitIds, style.styleId, year.year, style.departmentId)
+  let count = 0
+  let keys: string[] = []
+  let sample: Record<string, unknown> | null = null
+  try {
+    const root = JSON.parse(raw) as { data?: Record<string, unknown>[] }
+    const records = Array.isArray(root.data) ? root.data : []
+    count = records.length
+    if (records.length > 0) {
+      sample = records[0]
+      keys = Array.from(new Set(records.flatMap((record) => Object.keys(record))))
+    }
+  } catch {
+    // ignore
+  }
+  console.log(`年份「${year.name}」题库：${count} 个`)
+  console.log(`字段(${keys.length})：${keys.join(', ') || '无法解析'}`)
+  if (sample) {
+    console.log(`首个题库：${JSON.stringify(sample)}`)
   }
 }
 
@@ -462,6 +505,11 @@ async function main(): Promise<void> {
 
   if (command === 'papers') {
     printPapers(await client.getPapers())
+    return
+  }
+
+  if (command === 'banks') {
+    await dumpBanks(client)
     return
   }
 
