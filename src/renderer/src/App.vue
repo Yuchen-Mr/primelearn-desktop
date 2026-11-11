@@ -760,7 +760,7 @@ onBeforeUnmount(() => {
     <AddAccountModal v-if="showAdd" :saving="saving" @close="showAdd = false" @submit="submitAdd" />
 
     <SettingsModal
-      v-if="showSettings"
+      :open="showSettings"
       @close="showSettings = false"
       @saved="onSettingsSaved"
       @notify="(text) => (message = text)"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import type {
   BankCatalogDto,
   ExamBankDto,
@@ -9,6 +9,8 @@ import type {
   ExamYearDto,
   PaperPresetInfoDto
 } from '../../../shared/ipc'
+
+const props = defineProps<{ open: boolean }>()
 
 const emit = defineEmits<{
   close: []
@@ -63,7 +65,17 @@ const bankWithoutPapers = computed(
   () => !!settingsForm.bankId && !!paperInfo.value && paperInfo.value.papers.length === 0
 )
 
-onMounted(async () => {
+// 组件常驻，靠 open 控制显隐：题库目录在两次打开之间保留缓存，避免重复登录。
+watch(
+  () => props.open,
+  (open) => {
+    if (open) {
+      void loadSettings()
+    }
+  }
+)
+
+async function loadSettings(): Promise<void> {
   const result = await window.api.settings.get()
   if (!result.ok) {
     emit('notify', result.error.message)
@@ -77,7 +89,7 @@ onMounted(async () => {
   if (!bankCatalog.value) {
     void loadBankCatalog()
   }
-})
+}
 
 async function loadBankCatalog(): Promise<void> {
   if (bankLoading.value) {
@@ -260,7 +272,7 @@ async function saveSettings(): Promise<void> {
 </script>
 
 <template>
-  <div class="overlay" @click.self="emit('close')">
+  <div v-if="open" class="overlay" @click.self="emit('close')">
     <div class="modal policy">
       <header class="modal-head">
         <div>
