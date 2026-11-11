@@ -11,6 +11,7 @@ import {
   type PlannedExamSession
 } from './exam-planner'
 import type { ExamRuntimeDto } from '../../shared/ipc'
+import { ensureExamBank } from './bank-switch'
 import { buildExamAnswer } from './exam-parsers'
 import {
   todayKey,
@@ -30,6 +31,8 @@ import type {
 export interface ExamRunnerOptions extends ExamRunConfig {
   /** 状态文件归属的账号标识，用于区分多账号。 */
   accountKey?: string
+  /** 预设题库 ID；每轮开考前会核对并按需切换。 */
+  bankId?: string
   paperId?: string
   /** 仅用于联调：覆盖计划中的挂机秒数。 */
   holdOverrideSeconds?: number
@@ -215,6 +218,8 @@ export class ExamRunner {
 
     const active = this.state.activeRound
     if (active) {
+      // 恢复未完成的轮次前也核对一次题库
+      await this.verifyBankOrThrow()
       this.questionCountHint =
         active.sessions.reduce((max, session) => Math.max(max, session.questionCount), 0) ||
         undefined
@@ -237,6 +242,9 @@ export class ExamRunner {
 
     const firstRound = (active?.round ?? 0) + 1
     for (let round = firstRound; round <= this.options.maxRounds; round += 1) {
+      // 每轮开考前核对题库：与预设不一致就先切换并复核，失败则跳过该账号
+      await this.verifyBankOrThrow()
+
       const before = await this.client.getTaskBoard()
       if (isExamComplete(before)) {
         this.clearRound()
@@ -638,7 +646,7 @@ export class ExamRunner {
     }
 
     if (!paperId) {
-      return papers[0]
+      throw new Error('未设置可考试卷，已跳过该账号')
     }
 
     const matched = papers.find((item) => item.paperId === paperId)
@@ -646,8 +654,24 @@ export class ExamRunner {
       return matched
     }
 
-    this.onProgress?.(`预设试卷不在当前可考卷中，回退到「${papers[0].paperName}」`)
-    return papers[0]
+    throw new Error('预设试卷不在当前可考卷列表中，已跳过该账号')
+  }
+
+  /** 核对预设题库；不一致时切换并复核，失败抛错跳过该账号。 */
+  private async verifyBankOrThrow(): Promise<void> {
+    if (!this.options.bankId) {
+      return
+    }
+
+    const ok = await ensureExamBank(
+      this.client,
+      this.options.bankId,
+      (message) => this.onProgress?.(`[题库] ${message}`),
+      { signal: this.options.signal }
+    )
+    if (!ok) {
+      throw new Error('题库复核失败，已跳过该账号')
+    }
   }
 
   private settle(session: PersistedExamSession): Promise<ExamSettlementResult> {

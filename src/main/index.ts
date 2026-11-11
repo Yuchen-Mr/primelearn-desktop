@@ -193,6 +193,10 @@ function createDailyScheduler(
       }
 
       const examSettings = settings.get()
+      if (!examSettings.bankId || !examSettings.paperId || !examSettings.readingArticleId) {
+        send('预设未完成（题库/可考试卷/阅读），本次不执行；请先在设置中补全')
+        return
+      }
 
       for (const [index, account] of credentials.entries()) {
         if (signal.aborted) {
@@ -278,6 +282,7 @@ function createDailyScheduler(
                 requiredQuestions: examSettings.requiredQuestions,
                 requiredStudySeconds: examSettings.requiredStudyMinutes * 60,
                 stopWhenNoProgress: examSettings.stopWhenNoProgress,
+                bankId: examSettings.bankId,
                 paperId: examSettings.paperId || undefined,
                 ...(holdOverrideSeconds && holdOverrideSeconds > 0 ? { holdOverrideSeconds } : {}),
                 ...(forcedSessions !== undefined ? { forcedSessions } : {}),

@@ -243,6 +243,11 @@ export function registerSettingsIpc(
       return failure('NO_SCHEDULER', '未配置平台地址')
     }
 
+    const current = settings.get()
+    if (!current.bankId || !current.paperId || !current.readingArticleId) {
+      return failure('PRESET_INCOMPLETE', '请先在设置中完成题库、可考试卷和阅读预设后再开始运行')
+    }
+
     scheduler.start()
     return success(statusOf(scheduler))
   })

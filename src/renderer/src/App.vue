@@ -502,6 +502,25 @@ async function refreshScheduler(): Promise<void> {
 }
 
 async function toggleRun(): Promise<void> {
+  if (schedulerState.value.paused) {
+    // 开始前门禁：题库、可考试卷、阅读预设必须已设置
+    const settingsResult = await window.api.settings.get()
+    if (!settingsResult.ok) {
+      message.value = settingsResult.error.message
+      return
+    }
+    const preset = settingsResult.data
+    if (!preset.bankId || !preset.paperId || !preset.readingArticleId) {
+      message.value = '请先在设置中完成题库、可考试卷和阅读预设'
+      showSettings.value = true
+      return
+    }
+    if (enabledCount.value === 0) {
+      message.value = '请先添加并启用账号'
+      return
+    }
+  }
+
   const result = schedulerState.value.paused
     ? await window.api.scheduler.start()
     : await window.api.scheduler.stop()
