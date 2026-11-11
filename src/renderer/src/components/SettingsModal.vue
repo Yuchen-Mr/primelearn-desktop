@@ -66,6 +66,25 @@ const readingLoading = ref(false)
 const readingError = ref('')
 const readingAccountName = ref('')
 const logActionMessage = ref('')
+/** 上次保存（或加载）时的快照，用于判断是否有未保存修改。 */
+const savedSnapshot = ref('')
+
+function snapshotOfForm(): string {
+  return JSON.stringify(settingsForm)
+}
+
+/** 有改动但没保存。 */
+const isDirty = computed(
+  () => savedSnapshot.value !== '' && snapshotOfForm() !== savedSnapshot.value
+)
+
+/** 关闭前拦截未保存修改，避免用户以为已保存。 */
+function requestClose(): void {
+  if (isDirty.value && !window.confirm('设置已修改但未保存，确定放弃这些修改吗？')) {
+    return
+  }
+  emit('close')
+}
 /** 是否存在启用账号；没有则题库/阅读预设不可配置。 */
 const hasEnabledAccount = ref(false)
 
@@ -138,6 +157,7 @@ async function loadSettings(): Promise<void> {
   }
 
   Object.assign(settingsForm, result.data)
+  savedSnapshot.value = snapshotOfForm()
   // 没配平台地址时优先引导到平台设置
   settingsPane.value = result.data.baseUrl ? 'exam' : 'platform'
 
@@ -628,6 +648,7 @@ async function saveSettings(): Promise<void> {
     }
 
     Object.assign(settingsForm, result.data)
+    savedSnapshot.value = snapshotOfForm()
     emit('saved', result.data)
   } finally {
     settingsSaving.value = false
@@ -636,14 +657,14 @@ async function saveSettings(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="open" class="overlay" @click.self="emit('close')">
+  <div v-if="open" class="overlay" @click.self="requestClose">
     <div class="modal policy">
       <header class="modal-head">
         <div>
           <h2>设置</h2>
           <p>全局设置 · 保存后对所有账号生效</p>
         </div>
-        <button class="icon-btn" type="button" aria-label="关闭" @click="emit('close')">✕</button>
+        <button class="icon-btn" type="button" aria-label="关闭" @click="requestClose">✕</button>
       </header>
       <div class="policy-body">
         <nav class="policy-nav" aria-label="设置分组">
@@ -1166,9 +1187,11 @@ async function saveSettings(): Promise<void> {
         </div>
       </div>
       <footer class="modal-foot policy-foot">
-        <span class="note" :class="{ warn: hasValidationError }">{{ validationMessage }}</span>
+        <span class="note" :class="{ warn: hasValidationError || isDirty }">
+          {{ isDirty ? `有未保存修改 · ${validationMessage}` : validationMessage }}
+        </span>
         <div class="acts">
-          <button class="btn" type="button" @click="emit('close')">取消</button>
+          <button class="btn" type="button" @click="requestClose">取消</button>
           <button
             class="btn primary"
             type="button"
