@@ -69,8 +69,8 @@ defineProps<{ view: DetailView | null }>()
           <div class="kv">
             <span>最近结果</span><b>{{ view.lastResult }}</b>
           </div>
-          <div class="kv">
-            <span>平台用户 ID</span><b>{{ view.userId }}</b>
+          <div class="kv kv-id">
+            <span>平台用户 ID</span><b :title="view.userId">{{ view.userId }}</b>
           </div>
           <div class="kv">
             <span>进度更新</span><b>{{ view.progressTime }}</b>

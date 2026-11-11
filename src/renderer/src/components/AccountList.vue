@@ -51,13 +51,17 @@ function planLabel(status: PlanRow['status']): string {
       <div class="score">今日积分</div>
     </div>
 
-    <div class="acct-list">
+    <div class="acct-list" role="grid" aria-label="账号列表" tabindex="-1">
       <div
         v-for="row in rows"
         :key="row.account.id"
         class="acct-row"
+        role="row"
+        tabindex="0"
+        :aria-selected="row.account.id === selectedId"
         :class="{ active: row.account.id === selectedId, dead: !row.account.enabled }"
         @click="emit('select', row.account.id)"
+        @keydown.enter.prevent="emit('select', row.account.id)"
         @contextmenu.prevent.stop="emit('menu', $event, row.account)"
       >
         <div class="c-name">{{ row.account.name || '未登录' }}</div>
