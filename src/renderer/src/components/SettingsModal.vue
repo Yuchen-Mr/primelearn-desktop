@@ -65,6 +65,15 @@ const bankWithoutPapers = computed(
   () => !!settingsForm.bankId && !!paperInfo.value && paperInfo.value.papers.length === 0
 )
 
+/** 可考卷已读取但没有选中列表中的具体试卷：禁止保存（不再自动使用第一份）。 */
+const paperMissing = computed(() => {
+  const papers = paperInfo.value?.papers ?? []
+  if (papers.length === 0) {
+    return false
+  }
+  return !papers.some((paper) => paper.paperId === settingsForm.paperId)
+})
+
 // 组件常驻，靠 open 控制显隐：题库目录在两次打开之间保留缓存，避免重复登录。
 watch(
   () => props.open,
@@ -255,6 +264,11 @@ async function saveSettings(): Promise<void> {
     }
   }
 
+  if (paperMissing.value) {
+    emit('notify', '请选择一份可考卷')
+    return
+  }
+
   settingsSaving.value = true
   try {
     const result = await window.api.settings.save({ ...settingsForm })
@@ -404,15 +418,6 @@ async function saveSettings(): Promise<void> {
                   ? settingsForm.bankName || settingsForm.bankId
                   : paperInfo?.bankName || '未读取'
               }}</b>
-              <span v-if="paperInfo" class="muted">读取账号：{{ paperInfo.accountName }}</span>
-              <button
-                class="btn ghost sm"
-                type="button"
-                :disabled="papersLoading"
-                @click="loadPapers(settingsForm.bankId || undefined)"
-              >
-                {{ papersLoading ? '读取中…' : paperInfo ? '重新读取' : '读取可考卷' }}
-              </button>
             </div>
 
             <div class="pick-group">
@@ -423,16 +428,6 @@ async function saveSettings(): Promise<void> {
                 }}</span>
               </div>
               <div class="pick-list">
-                <label class="pick">
-                  <input
-                    type="radio"
-                    name="paper"
-                    :checked="!settingsForm.paperId"
-                    @change="selectPaper(null)"
-                  />
-                  <span class="pn">自动：使用第一份可考卷</span>
-                  <span class="meta">推荐</span>
-                </label>
                 <label v-for="paper in paperInfo?.papers ?? []" :key="paper.paperId" class="pick">
                   <input
                     type="radio"
@@ -453,13 +448,11 @@ async function saveSettings(): Promise<void> {
               </div>
             </div>
 
-            <div class="hintline">
-              试卷列表不含题数，只有进考场后才显示；预设卷不可用时自动使用第一份。
-            </div>
+            <div class="hintline">试卷列表不含题数，只有进考场后才显示；请选择一份可考卷。</div>
             <div v-if="settingsForm.paperId" class="hintline">
               当前预设：{{ settingsForm.paperName || settingsForm.paperId }}
             </div>
-            <div v-else class="hintline">当前未预设，运行时使用第一份可考卷。</div>
+            <div v-else class="hintline warn">尚未选择可考卷。</div>
           </section>
 
           <section v-else class="pane">
@@ -610,9 +603,13 @@ async function saveSettings(): Promise<void> {
         </div>
       </div>
       <footer class="modal-foot policy-foot">
-        <span class="note" :class="{ warn: bankWithoutPapers }">
+        <span class="note" :class="{ warn: bankWithoutPapers || paperMissing }">
           {{
-            bankWithoutPapers ? '该题库没有可考卷，请先更换题库' : '配置完整 · 保存后对所有账号生效'
+            bankWithoutPapers
+              ? '该题库没有可考卷，请先更换题库'
+              : paperMissing
+                ? '请选择一份可考卷'
+                : '配置完整 · 保存后对所有账号生效'
           }}
         </span>
         <div class="acts">
@@ -620,7 +617,7 @@ async function saveSettings(): Promise<void> {
           <button
             class="btn primary"
             type="button"
-            :disabled="settingsSaving || bankWithoutPapers"
+            :disabled="settingsSaving || bankWithoutPapers || paperMissing"
             @click="saveSettings"
           >
             {{ settingsSaving ? '保存中…' : '保存' }}
