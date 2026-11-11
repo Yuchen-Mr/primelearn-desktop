@@ -46,7 +46,7 @@ const message = ref('')
 const showAdd = ref(false)
 const showSettings = ref(false)
 const saving = ref(false)
-const schedulerState = ref<SchedulerStatusDto>({ available: false, running: false, paused: false })
+const schedulerState = ref<SchedulerStatusDto>({ available: false, running: false, paused: true })
 const contextMenu = reactive({
   visible: false,
   x: 0,

@@ -32,7 +32,8 @@ export class DailyScheduler {
   private timer: ReturnType<typeof setTimeout> | null = null
   private controller: AbortController | null = null
   private running = false
-  private stopped = false
+  /** 默认未启动：应用打开不等于开始运行，必须由用户点击「开始运行」。 */
+  private stopped = true
   private failedStreak = 0
   private lastDateKey = ''
 

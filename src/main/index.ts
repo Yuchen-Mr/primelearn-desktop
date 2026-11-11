@@ -528,7 +528,8 @@ function createDailyScheduler(
     onLog: send
   })
 
-  dailyScheduler.start()
+  // 不自动开始：应用打开只是待命，用户点「开始运行」才进入调度
+  send('调度未启动，等待手动开始运行')
   return dailyScheduler
 }
 
