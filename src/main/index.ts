@@ -649,36 +649,7 @@ app.whenReady().then(() => {
     readingReader,
     logStore,
     join(dataDir, 'logs'),
-    {
-      getBaseUrl,
-      testConnection: async (candidate) => {
-        const target = candidate.trim() || getBaseUrl()
-        if (!target) {
-          return { ok: false, message: '未填写平台地址', userName: '' }
-        }
-
-        const [account] = accounts.enabledCredentials()
-        if (!account) {
-          return { ok: false, message: '没有启用的账号，无法测试', userName: '' }
-        }
-
-        try {
-          const client = new PlatformClient({
-            baseUrl: target,
-            idCard: account.idCard,
-            password: account.password
-          })
-          const { login } = await client.login()
-          return { ok: true, message: '连接成功', userName: login.userName }
-        } catch (error) {
-          return {
-            ok: false,
-            message: error instanceof Error ? error.message : String(error),
-            userName: ''
-          }
-        }
-      }
-    }
+    { getBaseUrl }
   )
   createTray()
 

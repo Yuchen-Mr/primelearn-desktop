@@ -21,7 +21,7 @@ const emit = defineEmits<{
 }>()
 
 const settingsForm = reactive<ExamSettingsDto>({
-  baseUrl: '',
+  baseUrl: 'http://61.150.84.25:100',
   maxSessions: 8,
   createGapMinutes: 2,
   submitGapMinutes: 2,
@@ -66,8 +66,6 @@ const readingLoading = ref(false)
 const readingError = ref('')
 const readingAccountName = ref('')
 const logActionMessage = ref('')
-const connectionTesting = ref(false)
-const connectionResult = ref<{ ok: boolean; message: string } | null>(null)
 /** 是否存在启用账号；没有则题库/阅读预设不可配置。 */
 const hasEnabledAccount = ref(false)
 
@@ -601,37 +599,6 @@ async function loadReadingArticles(): Promise<void> {
   }
 }
 
-async function testConnection(): Promise<void> {
-  const target = settingsForm.baseUrl.trim()
-  if (!target) {
-    connectionResult.value = { ok: false, message: '请先填写平台地址' }
-    return
-  }
-  if (!/^https?:\/\/[^\s]+$/i.test(target)) {
-    connectionResult.value = { ok: false, message: '地址必须以 http:// 或 https:// 开头' }
-    return
-  }
-
-  connectionTesting.value = true
-  connectionResult.value = null
-  try {
-    const result = await window.api.settings.testConnection(target)
-    if (!result.ok) {
-      connectionResult.value = { ok: false, message: result.error.message }
-      return
-    }
-
-    connectionResult.value = {
-      ok: result.data.ok,
-      message: result.data.ok
-        ? `连接成功${result.data.userName ? `（${result.data.userName}）` : ''}`
-        : result.data.message
-    }
-  } finally {
-    connectionTesting.value = false
-  }
-}
-
 async function sendTestNotification(): Promise<void> {
   const result = await window.api.settings.testNotification()
   logActionMessage.value = result.ok ? '测试通知已发送' : result.error.message
@@ -724,8 +691,7 @@ async function saveSettings(): Promise<void> {
         <div class="policy-panes">
           <section v-if="settingsPane === 'platform'" class="pane">
             <p class="pane-lead">
-              填写考试平台地址（含端口），例如
-              <code>http://192.168.1.10:100</code>。保存后用于登录、任务执行与题库读取。
+              平台地址已预置默认值，一般无需修改。如需切换平台，填写新地址（含端口）后保存即可。
             </p>
 
             <div class="field">
@@ -740,20 +706,9 @@ async function saveSettings(): Promise<void> {
               <div class="hintline">必须以 http:// 或 https:// 开头；结尾斜杠会自动去掉。</div>
             </div>
 
-            <div class="grid-2">
-              <button
-                class="btn"
-                type="button"
-                :disabled="connectionTesting"
-                @click="testConnection"
-              >
-                {{ connectionTesting ? '测试中…' : '测试连接' }}
-              </button>
+            <div class="hintline">
+              保存后用于登录、任务执行与题库读取；添加账号时会用该地址校验登录。
             </div>
-            <div v-if="connectionResult" class="hintline" :class="{ warn: !connectionResult.ok }">
-              {{ connectionResult.message }}
-            </div>
-            <div class="hintline">测试连接会用第一个启用账号登录一次，不执行任何任务。</div>
           </section>
 
           <section v-else-if="settingsPane === 'exam'" class="pane">

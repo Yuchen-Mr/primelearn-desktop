@@ -3,7 +3,6 @@ import {
   SCHEDULER_CHANNELS,
   SETTINGS_CHANNELS,
   type BankCatalogDto,
-  type ConnectionTestDto,
   type ExamBankDto,
   type ExamSettingsDto,
   type ExamStyleDto,
@@ -38,8 +37,6 @@ export interface ReadingReader {
 export interface PlatformGateway {
   /** 当前生效的平台地址（设置优先，其次环境变量）。 */
   getBaseUrl(): string
-  /** 用第一个启用账号测试指定地址能否登录。 */
-  testConnection(baseUrl: string): Promise<ConnectionTestDto>
 }
 
 function success<T>(data: T): IpcResult<T> {
@@ -242,21 +239,6 @@ export function registerSettingsIpc(
     async (): Promise<IpcResult<{ opened: boolean }>> => {
       const error = await shell.openPath(logDir)
       return error ? failure('OPEN_FAILED', error) : success({ opened: true })
-    }
-  )
-
-  ipcMain.handle(
-    SETTINGS_CHANNELS.testConnection,
-    async (_event, baseUrl: unknown): Promise<IpcResult<ConnectionTestDto>> => {
-      if (baseUrl !== undefined && typeof baseUrl !== 'string') {
-        return failure('INVALID_INPUT', '参数不正确')
-      }
-
-      try {
-        return success(await platform.testConnection(typeof baseUrl === 'string' ? baseUrl : ''))
-      } catch (error) {
-        return failure('CONNECTION_ERROR', describe(error))
-      }
     }
   )
 

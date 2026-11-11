@@ -11,7 +11,6 @@ import {
   type AccountRuntimeDto,
   type AddAccountInput,
   type BankCatalogDto,
-  type ConnectionTestDto,
   type DailyLogDto,
   type ExamBankDto,
   type ExamSettingsDto,
@@ -74,9 +73,7 @@ const settings: SettingsApi = {
   testNotification: (): Promise<IpcResult<{ shown: boolean }>> =>
     ipcRenderer.invoke(SETTINGS_CHANNELS.testNotification),
   openLogDir: (): Promise<IpcResult<{ opened: boolean }>> =>
-    ipcRenderer.invoke(SETTINGS_CHANNELS.openLogDir),
-  testConnection: (baseUrl: string): Promise<IpcResult<ConnectionTestDto>> =>
-    ipcRenderer.invoke(SETTINGS_CHANNELS.testConnection, baseUrl)
+    ipcRenderer.invoke(SETTINGS_CHANNELS.openLogDir)
 }
 
 const scheduler: SchedulerApi = {
