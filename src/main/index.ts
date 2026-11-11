@@ -379,7 +379,7 @@ function createDailyScheduler(
             progressStore.save(createProgressSnapshot(accountKey, board, todayPoints))
           })
 
-          const { login } = await client.login()
+          const { login, firstIndex } = await client.login()
           accounts.markLogin(account.id, login.userId, login.userName)
           accountKey = login.userId
           progressStore = new ProgressStore(
@@ -397,14 +397,21 @@ function createDailyScheduler(
               'active',
               `对齐题库：${examSettings.bankName || examSettings.bankId}`
             )
-            const switched = await ensureExamBank(
+            const bank = await ensureExamBank(
               client,
               examSettings.bankId,
               (message) => send(message, accountLabel),
-              { signal }
+              {
+                signal,
+                // 复用登录时读到的首页信息，省一次请求
+                current: {
+                  examTypeId: firstIndex.examTypeId,
+                  bankName: firstIndex.bankName
+                }
+              }
             )
-            if (!switched) {
-              throw new Error('题库切换失败，已跳过该账号今日任务')
+            if (!bank.ok) {
+              throw new Error(`题库切换失败，已跳过该账号今日任务：${bank.message}`)
             }
             runtime.step(
               account.id,
@@ -457,6 +464,7 @@ function createDailyScheduler(
                   requiredStudySeconds: examSettings.requiredStudyMinutes * 60,
                   stopWhenNoProgress: examSettings.stopWhenNoProgress,
                   bankId: examSettings.bankId,
+                  bankAlignedAt: Date.now(),
                   paperId: examSettings.paperId || undefined,
                   deadlineAt,
                   submitGapJitterSeconds: 5,

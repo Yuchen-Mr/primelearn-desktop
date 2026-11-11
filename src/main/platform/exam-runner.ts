@@ -33,6 +33,8 @@ export interface ExamRunnerOptions extends ExamRunConfig {
   accountKey?: string
   /** 预设题库 ID；每轮开考前会核对并按需切换。 */
   bankId?: string
+  /** 账号开始时刚对齐题库的时间戳；短时间内不重复核对。 */
+  bankAlignedAt?: number
   paperId?: string
   /** 仅用于联调：覆盖计划中的挂机秒数。 */
   holdOverrideSeconds?: number
@@ -102,6 +104,9 @@ function delay(milliseconds: number): Promise<void> {
   })
 }
 
+/** 题库核对结果的有效期；期间不重复请求平台。 */
+const BANK_VERIFY_CACHE_MS = 5 * 60 * 1000
+
 /** 会话 ID 脱敏：保留前 6 位与后 4 位。 */
 function maskKsmxid(value: string): string {
   return value.length <= 10 ? value : `${value.slice(0, 6)}••••${value.slice(-4)}`
@@ -148,6 +153,8 @@ export class ExamRunner {
   private activeSession: PersistedExamSession | null = null
   private nextSubmitAt: number | null = null
   private paperName = ''
+  /** 最近一次题库核对通过的时间；用于避免每轮重复请求。 */
+  private lastBankVerifiedAt = 0
 
   constructor(
     client: PlatformClient,
@@ -668,15 +675,23 @@ export class ExamRunner {
       return
     }
 
-    const ok = await ensureExamBank(
+    // 账号开始时刚对齐过，短时间内无需重复核对（每轮都查会多一次请求）
+    const verifiedAt = Math.max(this.options.bankAlignedAt ?? 0, this.lastBankVerifiedAt)
+    if (verifiedAt > 0 && Date.now() - verifiedAt < BANK_VERIFY_CACHE_MS) {
+      return
+    }
+
+    const result = await ensureExamBank(
       this.client,
       this.options.bankId,
       (message) => this.onProgress?.(`[题库] ${message}`),
       { signal: this.options.signal }
     )
-    if (!ok) {
-      throw new Error('题库复核失败，已跳过该账号')
+    if (!result.ok) {
+      throw new Error(`题库复核失败，已跳过该账号：${result.message}`)
     }
+
+    this.lastBankVerifiedAt = Date.now()
   }
 
   private settle(session: PersistedExamSession): Promise<ExamSettlementResult> {
