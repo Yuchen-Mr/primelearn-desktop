@@ -141,25 +141,46 @@ async function dumpArticles(client: PlatformClient): Promise<void> {
     for (const target of targets) {
       const raw = await client.fetchKnowledgeArticlesRaw(target, 1, 20)
       let count = 0
-      let keys: string[] = []
+      const keys = new Set<string>()
+      const records: Record<string, unknown>[] = []
       try {
         const root = JSON.parse(raw) as { data?: unknown[] }
         if (Array.isArray(root.data)) {
           count = root.data.length
-          const first = root.data[0] as Record<string, unknown> | undefined
-          if (first) {
-            keys = Object.keys(first)
+          for (const item of root.data) {
+            if (item && typeof item === 'object') {
+              const record = item as Record<string, unknown>
+              records.push(record)
+              for (const key of Object.keys(record)) {
+                keys.add(key)
+              }
+            }
           }
         }
       } catch {
         // 非标准 JSON 时只打印原文
       }
 
+      const keyList = Array.from(keys)
       console.log(
         `\n分类：${target.typeName || target.knowledgeTypeId}（${target.knowledgeTypeId}）`
       )
-      console.log(`文章数：${count}；字段：${keys.join(', ') || '无法解析'}`)
-      console.log(`样例（脱敏、截断）：${redactSensitive(raw).slice(0, 1000)}`)
+      console.log(`文章数：${count}；字段(${keyList.length})：${keyList.join(', ') || '无法解析'}`)
+      const interesting = keyList.filter((key) =>
+        /(pdf|file|type|style|url|path|ext|content|attach|image|master)/i.test(key)
+      )
+      for (const key of interesting) {
+        const values = new Set<string>()
+        for (const record of records) {
+          const value = record[key]
+          if (value !== null && value !== undefined && value !== '') {
+            values.add(JSON.stringify(value))
+          }
+        }
+        const shown = Array.from(values).slice(0, 6).join(' | ') || '(空)'
+        console.log(`  ${key} = ${shown}${values.size > 6 ? ` …共${values.size}种` : ''}`)
+      }
+      console.log(`样例（脱敏、截断）：${redactSensitive(raw).slice(0, 1200)}`)
       dumped += 1
       if (dumped >= 4) {
         return
