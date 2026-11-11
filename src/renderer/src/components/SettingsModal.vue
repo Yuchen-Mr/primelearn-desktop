@@ -3,11 +3,9 @@ import { computed, reactive, ref, watch } from 'vue'
 import type {
   BankCatalogDto,
   ExamBankDto,
-  ExamPaperDto,
   ExamSettingsDto,
   ExamStyleDto,
-  ExamYearDto,
-  PaperPresetInfoDto
+  ExamYearDto
 } from '../../../shared/ipc'
 
 const props = defineProps<{ open: boolean }>()
@@ -35,9 +33,6 @@ const settingsForm = reactive<ExamSettingsDto>({
 })
 const settingsPane = ref<'exam' | 'plan'>('exam')
 const settingsSaving = ref(false)
-const paperInfo = ref<PaperPresetInfoDto | null>(null)
-const papersLoading = ref(false)
-const papersError = ref('')
 const bankCatalog = ref<BankCatalogDto | null>(null)
 const bankStyles = ref<ExamStyleDto[]>([])
 const bankYears = ref<ExamYearDto[]>([])
@@ -60,20 +55,6 @@ const studyTargetText = computed(() => {
   return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} 小时`
 })
 
-/** 选了题库但该题库没有可考卷：禁止保存，避免运行时开不了考。 */
-const bankWithoutPapers = computed(
-  () => !!settingsForm.bankId && !!paperInfo.value && paperInfo.value.papers.length === 0
-)
-
-/** 可考卷已读取但没有选中列表中的具体试卷：禁止保存（不再自动使用第一份）。 */
-const paperMissing = computed(() => {
-  const papers = paperInfo.value?.papers ?? []
-  if (papers.length === 0) {
-    return false
-  }
-  return !papers.some((paper) => paper.paperId === settingsForm.paperId)
-})
-
 // 组件常驻，靠 open 控制显隐：题库目录在两次打开之间保留缓存，避免重复登录。
 watch(
   () => props.open,
@@ -93,8 +74,10 @@ async function loadSettings(): Promise<void> {
   }
 
   Object.assign(settingsForm, result.data)
+  // 试卷预设已从界面移除，统一清空；运行时使用所选题库的第一份可考卷
+  settingsForm.paperId = ''
+  settingsForm.paperName = ''
   settingsPane.value = 'exam'
-  void loadPapers(settingsForm.bankId || undefined)
   if (!bankCatalog.value) {
     void loadBankCatalog()
   }
@@ -215,65 +198,12 @@ function onBankSelect(event: Event): void {
 function selectBank(bank: ExamBankDto | null): void {
   settingsForm.bankId = bank?.examTypeId ?? ''
   settingsForm.bankName = bank?.name ?? ''
-  // 题库变了，旧试卷不一定还在，先清空再按新题库重读可考卷
+  // 换题库后旧试卷不再适用
   settingsForm.paperId = ''
   settingsForm.paperName = ''
-  paperInfo.value = null
-  void loadPapers(settingsForm.bankId || undefined)
-}
-
-async function loadPapers(bankId?: string): Promise<void> {
-  papersLoading.value = true
-  papersError.value = ''
-  try {
-    const result = await window.api.settings.papers(bankId)
-    if (!result.ok) {
-      papersError.value = result.error.message
-      return
-    }
-
-    paperInfo.value = result.data
-  } finally {
-    papersLoading.value = false
-  }
-}
-
-function selectPaper(paper: ExamPaperDto | null): void {
-  settingsForm.paperId = paper?.paperId ?? ''
-  settingsForm.paperName = paper?.paperName ?? ''
 }
 
 async function saveSettings(): Promise<void> {
-  // 预设题库必须先确认有可考卷，否则运行时开不了考
-  if (settingsForm.bankId) {
-    if (!paperInfo.value) {
-      await loadPapers(settingsForm.bankId)
-    }
-
-    if (papersError.value) {
-      emit('notify', papersError.value)
-      return
-    }
-
-    if (!paperInfo.value || paperInfo.value.papers.length === 0) {
-      emit('notify', '该题库没有可考卷，请换一个题库再保存')
-      return
-    }
-
-    if (
-      settingsForm.paperId &&
-      !paperInfo.value.papers.some((paper) => paper.paperId === settingsForm.paperId)
-    ) {
-      settingsForm.paperId = ''
-      settingsForm.paperName = ''
-    }
-  }
-
-  if (paperMissing.value) {
-    emit('notify', '请选择一份可考卷')
-    return
-  }
-
   settingsSaving.value = true
   try {
     const result = await window.api.settings.save({ ...settingsForm })
@@ -308,7 +238,7 @@ async function saveSettings(): Promise<void> {
             type="button"
             @click="settingsPane = 'exam'"
           >
-            题库与试卷
+            题库
           </button>
           <button
             class="pn-item"
@@ -322,26 +252,8 @@ async function saveSettings(): Promise<void> {
         <div class="policy-panes">
           <section v-if="settingsPane === 'exam'" class="pane">
             <p class="pane-lead">
-              题库挂单位与分类下：先预设题库，再选它下面的可考卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
+              题库挂单位与分类下：选择题库即可（试卷由平台在开考时确定）。运行时若平台当前题库与预设不一致，会自动切换并复核。
             </p>
-
-            <div class="pane-meta">
-              <span class="k">预设题库</span>
-              <b>{{
-                settingsForm.bankId ? settingsForm.bankName || settingsForm.bankId : '不切换'
-              }}</b>
-              <span v-if="bankCatalog" class="muted">
-                平台当前：{{ bankCatalog.currentBankName || '未选择' }}
-              </span>
-              <button
-                class="btn ghost sm"
-                type="button"
-                :disabled="bankLoading"
-                @click="loadBankCatalog"
-              >
-                {{ bankLoading ? '读取中…' : bankCatalog ? '重新读取' : '读取题库目录' }}
-              </button>
-            </div>
 
             <template v-if="bankCatalog">
               <div class="grid-3">
@@ -378,7 +290,7 @@ async function saveSettings(): Promise<void> {
               <div class="field pane-field">
                 <label>题库</label>
                 <select class="input" :value="settingsForm.bankId" @change="onBankSelect">
-                  <option value="">不切换：沿用平台当前题库</option>
+                  <option value="" disabled>请选择题库</option>
                   <option v-for="bank in bankList" :key="bank.examTypeId" :value="bank.examTypeId">
                     {{ bank.name || bank.examTypeId }}（{{ bank.questionCount }} 题）
                   </option>
@@ -394,42 +306,6 @@ async function saveSettings(): Promise<void> {
               </div>
             </template>
             <div v-else-if="bankError" class="pick-empty">{{ bankError }}</div>
-
-            <div class="divider"></div>
-
-            <div class="pick-group">
-              <div class="pick-head">
-                <span>可考卷</span>
-                <span class="muted">{{
-                  paperInfo ? `${paperInfo.papers.length} 份` : '未读取'
-                }}</span>
-              </div>
-              <div class="pick-list">
-                <label v-for="paper in paperInfo?.papers ?? []" :key="paper.paperId" class="pick">
-                  <input
-                    type="radio"
-                    name="paper"
-                    :checked="settingsForm.paperId === paper.paperId"
-                    @change="selectPaper(paper)"
-                  />
-                  <span class="pn">{{ paper.paperName }}</span>
-                  <span class="meta"
-                    >总分 {{ paper.totalScore }} · 及格 {{ paper.passingGrade }}</span
-                  >
-                </label>
-                <div v-if="papersError" class="pick-empty">{{ papersError }}</div>
-                <div v-else-if="papersLoading" class="pick-empty">正在读取可考卷…</div>
-                <div v-else-if="paperInfo && paperInfo.papers.length === 0" class="pick-empty">
-                  该题库没有可考卷，运行时会无法开考
-                </div>
-              </div>
-            </div>
-
-            <div class="hintline">试卷列表不含题数，只有进考场后才显示；请选择一份可考卷。</div>
-            <div v-if="settingsForm.paperId" class="hintline">
-              当前预设：{{ settingsForm.paperName || settingsForm.paperId }}
-            </div>
-            <div v-else class="hintline warn">尚未选择可考卷。</div>
           </section>
 
           <section v-else class="pane">
@@ -580,21 +456,13 @@ async function saveSettings(): Promise<void> {
         </div>
       </div>
       <footer class="modal-foot policy-foot">
-        <span class="note" :class="{ warn: bankWithoutPapers || paperMissing }">
-          {{
-            bankWithoutPapers
-              ? '该题库没有可考卷，请先更换题库'
-              : paperMissing
-                ? '请选择一份可考卷'
-                : '配置完整 · 保存后对所有账号生效'
-          }}
-        </span>
+        <span class="note">配置完整 · 保存后对所有账号生效</span>
         <div class="acts">
           <button class="btn" type="button" @click="emit('close')">取消</button>
           <button
             class="btn primary"
             type="button"
-            :disabled="settingsSaving || bankWithoutPapers || paperMissing"
+            :disabled="settingsSaving"
             @click="saveSettings"
           >
             {{ settingsSaving ? '保存中…' : '保存' }}
