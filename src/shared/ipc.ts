@@ -209,6 +209,8 @@ export interface KnowledgeCategoryDto {
 export interface KnowledgeArticleDto {
   knowledgeSubjectId: string
   title: string
+  /** 0=普通文章；非 0=PDF 文档。 */
+  style: number
   createTime: string
 }
 

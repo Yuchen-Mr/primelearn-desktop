@@ -887,7 +887,7 @@ async function saveSettings(): Promise<void> {
                     :key="article.knowledgeSubjectId"
                     :value="article.knowledgeSubjectId"
                   >
-                    {{ article.title || article.knowledgeSubjectId }}
+                    {{ article.title }}{{ article.style === 0 ? '' : '（PDF 文档）' }}
                   </option>
                 </select>
                 <div v-if="!readingArticlesList.length" class="hintline">
@@ -911,6 +911,16 @@ async function saveSettings(): Promise<void> {
                 <div class="sum-row">
                   <span>分类路径</span>
                   <b>{{ readingPath }}</b>
+                </div>
+                <div class="sum-row">
+                  <span>类型</span>
+                  <b>{{
+                    selectedReadingArticle
+                      ? selectedReadingArticle.style === 0
+                        ? '普通文章'
+                        : 'PDF 文档'
+                      : '未选择'
+                  }}</b>
                 </div>
                 <div class="sum-row">
                   <span>可读状态</span>

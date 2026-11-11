@@ -509,6 +509,7 @@ app.whenReady().then(() => {
         articles: articles.map((article) => ({
           knowledgeSubjectId: article.knowledgeSubjectId,
           title: article.title,
+          style: article.style,
           createTime: article.createTime
         }))
       }
