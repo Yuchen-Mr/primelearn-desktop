@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { ipcMain, Notification, shell } from 'electron'
 import {
   SCHEDULER_CHANNELS,
   SETTINGS_CHANNELS,
@@ -8,10 +8,14 @@ import {
   type ExamStyleDto,
   type ExamYearDto,
   type IpcResult,
+  type KnowledgeCategoryDto,
   type PaperPresetInfoDto,
+  type ReadingArticleListDto,
+  type ReadingCatalogDto,
   type SchedulerStatusDto
 } from '../../shared/ipc'
 import type { DailyScheduler } from '../automation/daily-scheduler'
+import type { RunLogStore } from '../logging/run-log-store'
 import type { SettingsStore } from '../storage/settings-store'
 
 /** 题库链路读取器；每一步都复用第一个启用账号登录。 */
@@ -20,6 +24,13 @@ export interface BankReader {
   styles(unitId: string): Promise<ExamStyleDto[]>
   years(unitId: string, styleId: number, departmentId: string): Promise<ExamYearDto[]>
   banks(unitId: string, styleId: number, year: string, departmentId: string): Promise<ExamBankDto[]>
+}
+
+/** 阅读预设读取器；复用第一个启用账号登录。 */
+export interface ReadingReader {
+  categories(): Promise<ReadingCatalogDto>
+  children(categoryId: string, departmentId: string): Promise<KnowledgeCategoryDto[]>
+  articles(categoryId: string): Promise<ReadingArticleListDto>
 }
 
 function success<T>(data: T): IpcResult<T> {
@@ -47,7 +58,10 @@ export function registerSettingsIpc(
   settings: SettingsStore,
   getScheduler: () => DailyScheduler | null,
   readPapers: (bankId?: string) => Promise<PaperPresetInfoDto>,
-  banks: BankReader
+  banks: BankReader,
+  reading: ReadingReader,
+  logStore: RunLogStore,
+  logDir: string
 ): void {
   ipcMain.handle(SETTINGS_CHANNELS.get, () => success(settings.get()))
 
@@ -146,10 +160,78 @@ export function registerSettingsIpc(
     SETTINGS_CHANNELS.save,
     (_event, input: Partial<ExamSettingsDto> | undefined): IpcResult<ExamSettingsDto> => {
       try {
-        return success(settings.save(input))
+        const saved = settings.save(input)
+        // 保存后按新的保留天数立即清理一次日志
+        logStore.prune(saved.logRetentionDays)
+        return success(saved)
       } catch (error) {
         return failure('STORE_ERROR', error instanceof Error ? error.message : String(error))
       }
+    }
+  )
+
+  ipcMain.handle(
+    SETTINGS_CHANNELS.readingCategories,
+    async (): Promise<IpcResult<ReadingCatalogDto>> => {
+      try {
+        return success(await reading.categories())
+      } catch (error) {
+        return failure('READING_ERROR', describe(error))
+      }
+    }
+  )
+
+  ipcMain.handle(
+    SETTINGS_CHANNELS.readingChildren,
+    async (
+      _event,
+      categoryId: unknown,
+      departmentId: unknown
+    ): Promise<IpcResult<KnowledgeCategoryDto[]>> => {
+      if (typeof categoryId !== 'string' || !categoryId || typeof departmentId !== 'string') {
+        return failure('INVALID_INPUT', '参数不正确')
+      }
+
+      try {
+        return success(await reading.children(categoryId, departmentId))
+      } catch (error) {
+        return failure('READING_ERROR', describe(error))
+      }
+    }
+  )
+
+  ipcMain.handle(
+    SETTINGS_CHANNELS.readingArticles,
+    async (_event, categoryId: unknown): Promise<IpcResult<ReadingArticleListDto>> => {
+      if (typeof categoryId !== 'string' || !categoryId) {
+        return failure('INVALID_INPUT', '参数不正确')
+      }
+
+      try {
+        return success(await reading.articles(categoryId))
+      } catch (error) {
+        return failure('READING_ERROR', describe(error))
+      }
+    }
+  )
+
+  ipcMain.handle(SETTINGS_CHANNELS.testNotification, (): IpcResult<{ shown: boolean }> => {
+    if (!Notification.isSupported()) {
+      return failure('NOT_SUPPORTED', '当前系统不支持通知')
+    }
+
+    new Notification({
+      title: 'PrimeLearn',
+      body: '这是一条测试通知'
+    }).show()
+    return success({ shown: true })
+  })
+
+  ipcMain.handle(
+    SETTINGS_CHANNELS.openLogDir,
+    async (): Promise<IpcResult<{ opened: boolean }>> => {
+      const error = await shell.openPath(logDir)
+      return error ? failure('OPEN_FAILED', error) : success({ opened: true })
     }
   )
 

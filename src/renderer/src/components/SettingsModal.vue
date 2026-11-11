@@ -7,6 +7,8 @@ import type {
   ExamSettingsDto,
   ExamStyleDto,
   ExamYearDto,
+  KnowledgeArticleDto,
+  KnowledgeCategoryDto,
   PaperPresetInfoDto
 } from '../../../shared/ipc'
 
@@ -31,9 +33,18 @@ const settingsForm = reactive<ExamSettingsDto>({
   bankId: '',
   bankName: '',
   paperId: '',
-  paperName: ''
+  paperName: '',
+  readingCategoryId: '',
+  readingCategoryName: '',
+  readingSubCategoryId: '',
+  readingSubCategoryName: '',
+  readingArticleId: '',
+  readingArticleTitle: '',
+  readingFallback: true,
+  notifyOnFailure: true,
+  logRetentionDays: 14
 })
-const settingsPane = ref<'exam' | 'plan'>('exam')
+const settingsPane = ref<'exam' | 'reading' | 'plan' | 'log'>('exam')
 const settingsSaving = ref(false)
 const paperInfo = ref<PaperPresetInfoDto | null>(null)
 const papersLoading = ref(false)
@@ -47,6 +58,13 @@ const bankStyleId = ref<number | null>(null)
 const bankYear = ref('')
 const bankLoading = ref(false)
 const bankError = ref('')
+const readingCategories = ref<KnowledgeCategoryDto[]>([])
+const readingChildrenList = ref<KnowledgeCategoryDto[]>([])
+const readingArticlesList = ref<KnowledgeArticleDto[]>([])
+const readingLoading = ref(false)
+const readingError = ref('')
+const readingAccountName = ref('')
+const logActionMessage = ref('')
 
 const sessionOptions = [
   { value: 2 as const, title: '2 场', desc: '每场约 60 分钟' },
@@ -72,6 +90,20 @@ const paperMissing = computed(() => {
     return false
   }
   return !papers.some((paper) => paper.paperId === settingsForm.paperId)
+})
+
+/** 阅读预设：当前选中的文章与分类路径（用于预览）。 */
+const selectedReadingArticle = computed(
+  () =>
+    readingArticlesList.value.find(
+      (article) => article.knowledgeSubjectId === settingsForm.readingArticleId
+    ) ?? null
+)
+const readingPath = computed(() => {
+  const parts = [settingsForm.readingCategoryName, settingsForm.readingSubCategoryName].filter(
+    (part) => !!part
+  )
+  return parts.length > 0 ? parts.join(' / ') : '未选择'
 })
 
 // 组件常驻，靠 open 控制显隐：题库目录在两次打开之间保留缓存，避免重复登录。
@@ -250,6 +282,139 @@ function selectPaper(paper: ExamPaperDto | null): void {
   settingsForm.paperName = paper?.paperName ?? ''
 }
 
+function openReadingPane(): void {
+  settingsPane.value = 'reading'
+  if (readingCategories.value.length === 0) {
+    void loadReadingCategories()
+  }
+}
+
+async function loadReadingCategories(): Promise<void> {
+  if (readingLoading.value) {
+    return
+  }
+
+  readingLoading.value = true
+  readingError.value = ''
+  try {
+    const result = await window.api.settings.readingCategories()
+    if (!result.ok) {
+      readingError.value = result.error.message
+      return
+    }
+
+    readingCategories.value = result.data.categories
+    readingAccountName.value = result.data.accountName
+
+    if (!settingsForm.readingCategoryId) {
+      return
+    }
+
+    const category = result.data.categories.find(
+      (item) => item.knowledgeTypeId === settingsForm.readingCategoryId
+    )
+    if (!category) {
+      settingsForm.readingCategoryId = ''
+      settingsForm.readingCategoryName = ''
+      settingsForm.readingSubCategoryId = ''
+      settingsForm.readingSubCategoryName = ''
+      settingsForm.readingArticleId = ''
+      settingsForm.readingArticleTitle = ''
+      return
+    }
+
+    settingsForm.readingCategoryName = category.name
+    if (settingsForm.readingSubCategoryId) {
+      const childrenResult = await window.api.settings.readingChildren(
+        category.knowledgeTypeId,
+        category.departmentId
+      )
+      readingChildrenList.value = childrenResult.ok ? childrenResult.data : []
+    }
+    await loadReadingArticles()
+  } finally {
+    readingLoading.value = false
+  }
+}
+
+async function onReadingCategoryChange(): Promise<void> {
+  const category =
+    readingCategories.value.find(
+      (item) => item.knowledgeTypeId === settingsForm.readingCategoryId
+    ) ?? null
+  settingsForm.readingCategoryName = category?.name ?? ''
+  settingsForm.readingSubCategoryId = ''
+  settingsForm.readingSubCategoryName = ''
+  settingsForm.readingArticleId = ''
+  settingsForm.readingArticleTitle = ''
+  readingChildrenList.value = []
+  readingArticlesList.value = []
+
+  if (!category) {
+    return
+  }
+
+  const result = await window.api.settings.readingChildren(
+    category.knowledgeTypeId,
+    category.departmentId
+  )
+  readingChildrenList.value = result.ok ? result.data : []
+  await loadReadingArticles()
+}
+
+async function onReadingSubCategoryChange(): Promise<void> {
+  const sub =
+    readingChildrenList.value.find(
+      (item) => item.knowledgeTypeId === settingsForm.readingSubCategoryId
+    ) ?? null
+  settingsForm.readingSubCategoryName = sub?.name ?? ''
+  settingsForm.readingArticleId = ''
+  settingsForm.readingArticleTitle = ''
+  await loadReadingArticles()
+}
+
+async function loadReadingArticles(): Promise<void> {
+  const categoryId = settingsForm.readingSubCategoryId || settingsForm.readingCategoryId
+  readingArticlesList.value = []
+  if (!categoryId) {
+    return
+  }
+
+  const result = await window.api.settings.readingArticles(categoryId)
+  if (!result.ok) {
+    readingError.value = result.error.message
+    return
+  }
+
+  readingArticlesList.value = result.data.articles
+  const chosen = result.data.articles.find(
+    (article) => article.knowledgeSubjectId === settingsForm.readingArticleId
+  )
+  if (chosen) {
+    settingsForm.readingArticleTitle = chosen.title
+  } else if (settingsForm.readingArticleId) {
+    settingsForm.readingArticleId = ''
+    settingsForm.readingArticleTitle = ''
+  }
+}
+
+function onReadingArticleChange(): void {
+  const article = readingArticlesList.value.find(
+    (item) => item.knowledgeSubjectId === settingsForm.readingArticleId
+  )
+  settingsForm.readingArticleTitle = article?.title ?? ''
+}
+
+async function sendTestNotification(): Promise<void> {
+  const result = await window.api.settings.testNotification()
+  logActionMessage.value = result.ok ? '测试通知已发送' : result.error.message
+}
+
+async function openLogDirAction(): Promise<void> {
+  const result = await window.api.settings.openLogDir()
+  logActionMessage.value = result.ok ? '已打开日志目录' : result.error.message
+}
+
 async function saveSettings(): Promise<void> {
   // 预设题库必须先确认有可考试卷，否则运行时开不了考
   if (settingsForm.bankId) {
@@ -319,11 +484,27 @@ async function saveSettings(): Promise<void> {
           </button>
           <button
             class="pn-item"
+            :class="{ active: settingsPane === 'reading' }"
+            type="button"
+            @click="openReadingPane"
+          >
+            阅读预设
+          </button>
+          <button
+            class="pn-item"
             :class="{ active: settingsPane === 'plan' }"
             type="button"
             @click="settingsPane = 'plan'"
           >
             运行计划
+          </button>
+          <button
+            class="pn-item"
+            :class="{ active: settingsPane === 'log' }"
+            type="button"
+            @click="settingsPane = 'log'"
+          >
+            通知与日志
           </button>
         </nav>
         <div class="policy-panes">
@@ -424,7 +605,7 @@ async function saveSettings(): Promise<void> {
             <div v-else class="hintline">请先选择题库，再选择可考试卷。</div>
           </section>
 
-          <section v-else class="pane">
+          <section v-else-if="settingsPane === 'plan'" class="pane">
             <p class="pane-lead">平台要求：累计练习时长超过 2 小时得 10 分，不足得 0 分。</p>
             <div class="hintline warn">
               同账号可并行开多场（已实测：2 场同时进行，逐场交卷、逐场结算不受影响）。
@@ -568,6 +749,136 @@ async function saveSettings(): Promise<void> {
               不一次性创建或提交：批量结算容易只加进度、不写积分（11-05
               模拟考试第二场即为此类）。每场结算后先核对流水再继续。
             </div>
+          </section>
+
+          <section v-else-if="settingsPane === 'reading'" class="pane">
+            <p class="pane-lead">
+              预设每日阅读的文章；不指定时按分类顺序取首篇可用文章。文章失效且开启回退时，会改读首篇。
+            </p>
+
+            <div class="pane-meta">
+              <span class="k">读取账号</span>
+              <span class="muted">{{ readingAccountName || '—' }}</span>
+              <button
+                class="btn ghost sm"
+                type="button"
+                :disabled="readingLoading"
+                @click="loadReadingCategories"
+              >
+                {{ readingLoading ? '读取中…' : '读取阅读分类' }}
+              </button>
+            </div>
+
+            <div v-if="readingError" class="pick-empty">{{ readingError }}</div>
+
+            <template v-if="readingCategories.length">
+              <div class="grid-2">
+                <div class="field">
+                  <label>一级分类</label>
+                  <select
+                    v-model="settingsForm.readingCategoryId"
+                    class="input"
+                    @change="onReadingCategoryChange"
+                  >
+                    <option value="">请选择</option>
+                    <option
+                      v-for="category in readingCategories"
+                      :key="category.knowledgeTypeId"
+                      :value="category.knowledgeTypeId"
+                    >
+                      {{ category.name || category.knowledgeTypeId }}
+                    </option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>子分类（可选）</label>
+                  <select
+                    v-model="settingsForm.readingSubCategoryId"
+                    class="input"
+                    :disabled="readingChildrenList.length === 0"
+                    @change="onReadingSubCategoryChange"
+                  >
+                    <option value="">不指定</option>
+                    <option
+                      v-for="sub in readingChildrenList"
+                      :key="sub.knowledgeTypeId"
+                      :value="sub.knowledgeTypeId"
+                    >
+                      {{ sub.name || sub.knowledgeTypeId }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field pane-field">
+                <label>文章</label>
+                <select
+                  v-model="settingsForm.readingArticleId"
+                  class="input"
+                  @change="onReadingArticleChange"
+                >
+                  <option value="">不指定（取首篇可用）</option>
+                  <option
+                    v-for="article in readingArticlesList"
+                    :key="article.knowledgeSubjectId"
+                    :value="article.knowledgeSubjectId"
+                  >
+                    {{ article.title || article.knowledgeSubjectId }}
+                  </option>
+                </select>
+              </div>
+
+              <label class="checkbox">
+                <input v-model="settingsForm.readingFallback" type="checkbox" />
+                文章失效时回退到首篇可用文章
+              </label>
+
+              <div class="summary">
+                <div class="sum-row">
+                  <span>标题</span>
+                  <b>{{
+                    selectedReadingArticle?.title || settingsForm.readingArticleTitle || '未选择'
+                  }}</b>
+                </div>
+                <div class="sum-row">
+                  <span>分类路径</span>
+                  <b>{{ readingPath }}</b>
+                </div>
+                <div class="sum-row">
+                  <span>可读状态</span>
+                  <b>{{ selectedReadingArticle ? '可读' : '未选择' }}</b>
+                </div>
+              </div>
+            </template>
+          </section>
+
+          <section v-else-if="settingsPane === 'log'" class="pane">
+            <p class="pane-lead">
+              运行日志按天保存；账号失败时可发送系统通知，不打断其余账号运行。
+            </p>
+
+            <label class="checkbox">
+              <input v-model="settingsForm.notifyOnFailure" type="checkbox" />
+              账号失败时发送系统通知
+            </label>
+
+            <div class="field pane-field">
+              <label>运行日志保留天数</label>
+              <input
+                v-model.number="settingsForm.logRetentionDays"
+                class="input"
+                type="number"
+                min="1"
+                max="90"
+              />
+              <div class="hintline">超过保留天数的日志文件会自动清理（1–90 天）。</div>
+            </div>
+
+            <div class="grid-2">
+              <button class="btn" type="button" @click="sendTestNotification">发送测试通知</button>
+              <button class="btn" type="button" @click="openLogDirAction">打开日志目录</button>
+            </div>
+            <div v-if="logActionMessage" class="hintline">{{ logActionMessage }}</div>
           </section>
         </div>
       </div>

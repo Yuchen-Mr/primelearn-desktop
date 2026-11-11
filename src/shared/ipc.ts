@@ -131,6 +131,21 @@ export interface ExamSettingsDto {
   /** 预设试卷 ID；空串表示自动使用第一份可考卷。 */
   paperId: string
   paperName: string
+  /** 阅读预设：一级分类。 */
+  readingCategoryId: string
+  readingCategoryName: string
+  /** 阅读预设：子分类（可选）。 */
+  readingSubCategoryId: string
+  readingSubCategoryName: string
+  /** 阅读预设：文章 ID；空串表示不指定。 */
+  readingArticleId: string
+  readingArticleTitle: string
+  /** 预设文章失效时是否回退到首篇可用文章。 */
+  readingFallback: boolean
+  /** 账号失败时是否发送系统通知。 */
+  notifyOnFailure: boolean
+  /** 运行日志保留天数。 */
+  logRetentionDays: number
 }
 
 /** 题库链路：可选单位。 */
@@ -183,6 +198,32 @@ export interface PaperPresetInfoDto {
   papers: ExamPaperDto[]
 }
 
+/** 阅读一级/子分类。 */
+export interface KnowledgeCategoryDto {
+  knowledgeTypeId: string
+  name: string
+  departmentId: string
+}
+
+/** 阅读文章。 */
+export interface KnowledgeArticleDto {
+  knowledgeSubjectId: string
+  title: string
+  createTime: string
+}
+
+/** 阅读分类目录：读取账号 + 一级分类列表。 */
+export interface ReadingCatalogDto {
+  accountName: string
+  categories: KnowledgeCategoryDto[]
+}
+
+/** 阅读文章列表：读取账号 + 文章列表。 */
+export interface ReadingArticleListDto {
+  accountName: string
+  articles: KnowledgeArticleDto[]
+}
+
 /** 调度运行状态。 */
 export interface SchedulerStatusDto {
   /** 未配置平台地址时为 false，界面禁用开始/停止。 */
@@ -223,6 +264,19 @@ export interface SettingsApi {
     year: string,
     departmentId: string
   ): Promise<IpcResult<ExamBankDto[]>>
+  /** 阅读预设：读取一级分类。 */
+  readingCategories(): Promise<IpcResult<ReadingCatalogDto>>
+  /** 阅读预设：读取子分类。 */
+  readingChildren(
+    categoryId: string,
+    departmentId: string
+  ): Promise<IpcResult<KnowledgeCategoryDto[]>>
+  /** 阅读预设：读取文章列表。 */
+  readingArticles(categoryId: string): Promise<IpcResult<ReadingArticleListDto>>
+  /** 发送一条测试通知。 */
+  testNotification(): Promise<IpcResult<{ shown: boolean }>>
+  /** 打开日志目录。 */
+  openLogDir(): Promise<IpcResult<{ opened: boolean }>>
 }
 
 /** 手动开始/停止调度 API。 */
@@ -265,7 +319,12 @@ export const SETTINGS_CHANNELS = {
   bankUnits: 'settings:bankUnits',
   bankStyles: 'settings:bankStyles',
   bankYears: 'settings:bankYears',
-  bankList: 'settings:bankList'
+  bankList: 'settings:bankList',
+  readingCategories: 'settings:readingCategories',
+  readingChildren: 'settings:readingChildren',
+  readingArticles: 'settings:readingArticles',
+  testNotification: 'settings:testNotification',
+  openLogDir: 'settings:openLogDir'
 } as const
 
 export const SCHEDULER_CHANNELS = {

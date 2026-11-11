@@ -212,13 +212,40 @@ export class PlatformClient {
     }
   }
 
-  /** 知识学习：读取一级/子分类，找到第一篇文章并完成阅读。 */
-  async studyKnowledge(): Promise<TaskOutcome> {
-    const userId = this.requireUserId()
-    const topCategories = parseKnowledgeCategories(
+  /** 读取阅读一级分类（设置页与知识学习共用）。 */
+  async getKnowledgeTopCategories(): Promise<KnowledgeCategory[]> {
+    return parseKnowledgeCategories(
       await this.http.get('/LearnManger/L_KnowledgeType/GetAllTypeOne')
     )
+  }
 
+  /**
+   * 知识学习：优先阅读预设文章；预设失效且允许回退时，再扫描首篇可用文章。
+   */
+  async studyKnowledge(preset?: {
+    articleId?: string
+    articleTitle?: string
+    fallback?: boolean
+  }): Promise<TaskOutcome> {
+    if (preset?.articleId) {
+      const direct = await this.readKnowledgeArticle(
+        preset.articleId,
+        preset.articleTitle || preset.articleId
+      )
+      if (direct.status === 'completed') {
+        return direct
+      }
+      if (!preset.fallback) {
+        return {
+          task: '知识学习',
+          status: 'failed',
+          message: `预设文章不可用：${direct.message}`
+        }
+      }
+    }
+
+    // 未指定预设，或预设失效且允许回退：扫描首篇可用文章
+    const topCategories = await this.getKnowledgeTopCategories()
     for (const category of topCategories.slice(0, MAX_CATEGORIES_TO_SCAN)) {
       const children = await this.getKnowledgeChildren(category)
       const candidates = children.length > 0 ? children : [category]
@@ -230,29 +257,30 @@ export class PlatformClient {
           continue
         }
 
-        const result = parseOperation(
-          await this.http.get(
-            `/ArchiveManger/D_PersonAccumulate/StudyKnowledgeOne?pid=${this.encryptedParam(userId)}&zsid=${this.encryptedParam(article.knowledgeSubjectId)}`
-          )
+        return this.readKnowledgeArticle(
+          article.knowledgeSubjectId,
+          article.title || article.knowledgeSubjectId
         )
-
-        if (result.success) {
-          return {
-            task: '知识学习',
-            status: 'completed',
-            message: `已阅读《${article.title || article.knowledgeSubjectId}》`
-          }
-        }
-
-        return {
-          task: '知识学习',
-          status: 'failed',
-          message: result.message || '完成阅读失败'
-        }
       }
     }
 
     return { task: '知识学习', status: 'failed', message: '未找到可用文章' }
+  }
+
+  /** 完成指定文章的阅读。 */
+  private async readKnowledgeArticle(zsid: string, title: string): Promise<TaskOutcome> {
+    const userId = this.requireUserId()
+    const result = parseOperation(
+      await this.http.get(
+        `/ArchiveManger/D_PersonAccumulate/StudyKnowledgeOne?pid=${this.encryptedParam(userId)}&zsid=${this.encryptedParam(zsid)}`
+      )
+    )
+
+    if (result.success) {
+      return { task: '知识学习', status: 'completed', message: `已阅读《${title}》` }
+    }
+
+    return { task: '知识学习', status: 'failed', message: result.message || '完成阅读失败' }
   }
 
   /** 视频学习：窗口内读取分类/课件/章节并上报时长。 */
@@ -330,14 +358,14 @@ export class PlatformClient {
     return { task: '视频学习', status: 'failed', message: '未找到可播放的视频章节' }
   }
 
-  private async getKnowledgeChildren(category: KnowledgeCategory): Promise<KnowledgeCategory[]> {
+  async getKnowledgeChildren(category: KnowledgeCategory): Promise<KnowledgeCategory[]> {
     const body = await this.http.get(
       `/LearnManger/L_KnowledgeType/GetAllChildTypeOne?pid=${this.encryptedParam(category.knowledgeTypeId)}&did=${this.encryptedParam(category.departmentId)}`
     )
     return parseKnowledgeCategories(body)
   }
 
-  private async getKnowledgeArticles(category: KnowledgeCategory): Promise<KnowledgeArticle[]> {
+  async getKnowledgeArticles(category: KnowledgeCategory): Promise<KnowledgeArticle[]> {
     const userId = this.requireUserId()
     const body = await this.http.get(
       `/LearnManger/L_KnowledgeSubject/GetStudyOne?typeid=${encodeURIComponent(category.knowledgeTypeId)}&pid=${encodeURIComponent(userId)}&page=1&rows=5`

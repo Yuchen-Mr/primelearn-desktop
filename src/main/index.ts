@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, safeStorage } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, Notification, safeStorage } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'node:fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -9,7 +9,7 @@ import { DailyScheduler } from './automation/daily-scheduler'
 import { RuntimeRegistry } from './automation/runtime-registry'
 import { registerAccountIpc } from './ipc/accounts'
 import { registerLogsIpc } from './ipc/logs'
-import { registerSettingsIpc, type BankReader } from './ipc/settings'
+import { registerSettingsIpc, type BankReader, type ReadingReader } from './ipc/settings'
 import { ensureExamBank } from './platform/bank-switch'
 import {
   RUNTIME_CHANNEL,
@@ -282,6 +282,11 @@ function createDailyScheduler(
                 onState: (state) => runtime.setExam(account.id, state),
                 signal
               },
+              knowledgePreset: {
+                articleId: examSettings.readingArticleId || undefined,
+                articleTitle: examSettings.readingArticleTitle || undefined,
+                fallback: examSettings.readingFallback
+              },
               skipLogin: true,
               checkinRetries: checkinRetries ?? 5,
               checkinRetryDelayMs: (checkinDelaySeconds ?? 300) * 1000,
@@ -315,6 +320,17 @@ function createDailyScheduler(
           const detail = error instanceof Error ? error.message : String(error)
           runtime.fail(account.id, detail)
           send(`执行失败：${detail}`, label)
+          // 账号失败时系统通知，不打断其余账号运行
+          try {
+            if (settings.get().notifyOnFailure && Notification.isSupported()) {
+              new Notification({
+                title: 'PrimeLearn',
+                body: `${label} 执行失败：${detail}`
+              }).show()
+            }
+          } catch {
+            // 通知失败不影响运行
+          }
         }
       }
     },
@@ -376,7 +392,7 @@ app.whenReady().then(() => {
   const runtime = new RuntimeRegistry()
   const settings = new SettingsStore(join(dataDir, 'settings.json'))
   const logStore = new RunLogStore(join(dataDir, 'logs'))
-  logStore.prune()
+  logStore.prune(settings.get().logRetentionDays)
   registerAccountIpc(accounts, baseUrl, dataDir, runtime)
   registerLogsIpc(logStore)
 
@@ -448,6 +464,51 @@ app.whenReady().then(() => {
     }
   }
 
+  /** 阅读预设读取：一级分类 / 子分类 / 文章，均复用第一个启用账号登录。 */
+  const readingReader: ReadingReader = {
+    categories: async () => {
+      const { client, accountName } = await loginFirstAccount()
+      const categories = await client.getKnowledgeTopCategories()
+      return {
+        accountName,
+        categories: categories.map((category) => ({
+          knowledgeTypeId: category.knowledgeTypeId,
+          name: category.typeName,
+          departmentId: category.departmentId
+        }))
+      }
+    },
+    children: async (categoryId, departmentId) => {
+      const { client } = await loginFirstAccount()
+      const list = await client.getKnowledgeChildren({
+        knowledgeTypeId: categoryId,
+        typeName: '',
+        departmentId
+      })
+      return list.map((category) => ({
+        knowledgeTypeId: category.knowledgeTypeId,
+        name: category.typeName,
+        departmentId: category.departmentId
+      }))
+    },
+    articles: async (categoryId) => {
+      const { client, accountName } = await loginFirstAccount()
+      const articles = await client.getKnowledgeArticles({
+        knowledgeTypeId: categoryId,
+        typeName: '',
+        departmentId: ''
+      })
+      return {
+        accountName,
+        articles: articles.map((article) => ({
+          knowledgeSubjectId: article.knowledgeSubjectId,
+          title: article.title,
+          createTime: article.createTime
+        }))
+      }
+    }
+  }
+
   const mainWindow = createWindow()
   scheduler = createDailyScheduler(
     mainWindow,
@@ -458,7 +519,15 @@ app.whenReady().then(() => {
     settings,
     logStore
   )
-  registerSettingsIpc(settings, () => scheduler, readPaperPreset, bankReader)
+  registerSettingsIpc(
+    settings,
+    () => scheduler,
+    readPaperPreset,
+    bankReader,
+    readingReader,
+    logStore,
+    join(dataDir, 'logs')
+  )
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) {

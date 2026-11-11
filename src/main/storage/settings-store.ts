@@ -16,7 +16,16 @@ export const DEFAULT_EXAM_SETTINGS: ExamSettingsDto = {
   bankId: '',
   bankName: '',
   paperId: '',
-  paperName: ''
+  paperName: '',
+  readingCategoryId: '',
+  readingCategoryName: '',
+  readingSubCategoryId: '',
+  readingSubCategoryName: '',
+  readingArticleId: '',
+  readingArticleTitle: '',
+  readingFallback: true,
+  notifyOnFailure: true,
+  logRetentionDays: 14
 }
 
 interface SettingsFile {
@@ -71,7 +80,28 @@ export function normalizeExamSettings(
     bankId: typeof source.bankId === 'string' ? source.bankId.trim() : '',
     bankName: typeof source.bankName === 'string' ? source.bankName.trim() : '',
     paperId: typeof source.paperId === 'string' ? source.paperId.trim() : '',
-    paperName: typeof source.paperName === 'string' ? source.paperName.trim() : ''
+    paperName: typeof source.paperName === 'string' ? source.paperName.trim() : '',
+    readingCategoryId:
+      typeof source.readingCategoryId === 'string' ? source.readingCategoryId.trim() : '',
+    readingCategoryName:
+      typeof source.readingCategoryName === 'string' ? source.readingCategoryName.trim() : '',
+    readingSubCategoryId:
+      typeof source.readingSubCategoryId === 'string' ? source.readingSubCategoryId.trim() : '',
+    readingSubCategoryName:
+      typeof source.readingSubCategoryName === 'string' ? source.readingSubCategoryName.trim() : '',
+    readingArticleId:
+      typeof source.readingArticleId === 'string' ? source.readingArticleId.trim() : '',
+    readingArticleTitle:
+      typeof source.readingArticleTitle === 'string' ? source.readingArticleTitle.trim() : '',
+    readingFallback:
+      typeof source.readingFallback === 'boolean'
+        ? source.readingFallback
+        : DEFAULT_EXAM_SETTINGS.readingFallback,
+    notifyOnFailure:
+      typeof source.notifyOnFailure === 'boolean'
+        ? source.notifyOnFailure
+        : DEFAULT_EXAM_SETTINGS.notifyOnFailure,
+    logRetentionDays: clamp(source.logRetentionDays, 1, 90, DEFAULT_EXAM_SETTINGS.logRetentionDays)
   }
 }
 

@@ -17,7 +17,10 @@ import {
   type ExamStyleDto,
   type ExamYearDto,
   type IpcResult,
+  type KnowledgeCategoryDto,
   type PaperPresetInfoDto,
+  type ReadingArticleListDto,
+  type ReadingCatalogDto,
   type SchedulerApi,
   type SchedulerStatusDto,
   type SettingsApi
@@ -57,7 +60,20 @@ const settings: SettingsApi = {
     year: string,
     departmentId: string
   ): Promise<IpcResult<ExamBankDto[]>> =>
-    ipcRenderer.invoke(SETTINGS_CHANNELS.bankList, unitId, styleId, year, departmentId)
+    ipcRenderer.invoke(SETTINGS_CHANNELS.bankList, unitId, styleId, year, departmentId),
+  readingCategories: (): Promise<IpcResult<ReadingCatalogDto>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.readingCategories),
+  readingChildren: (
+    categoryId: string,
+    departmentId: string
+  ): Promise<IpcResult<KnowledgeCategoryDto[]>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.readingChildren, categoryId, departmentId),
+  readingArticles: (categoryId: string): Promise<IpcResult<ReadingArticleListDto>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.readingArticles, categoryId),
+  testNotification: (): Promise<IpcResult<{ shown: boolean }>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.testNotification),
+  openLogDir: (): Promise<IpcResult<{ opened: boolean }>> =>
+    ipcRenderer.invoke(SETTINGS_CHANNELS.openLogDir)
 }
 
 const scheduler: SchedulerApi = {

@@ -17,6 +17,8 @@ export interface DailyOrchestratorOptions {
   store: DailyRunStore
   examStore?: ExamSessionStore
   examOptions?: Partial<ExamRunnerOptions>
+  /** 阅读预设：优先阅读该文章，失效时按 fallback 决定是否回退首篇。 */
+  knowledgePreset?: { articleId?: string; articleTitle?: string; fallback?: boolean }
   /** 签到门槛：手机练习已答 50 题；平台统计有延迟，需要轮询等待。 */
   checkinRequiredQuestions?: number
   /** 签到被题数挡住时的重试次数。 */
@@ -144,7 +146,7 @@ export class DailyOrchestrator {
       record('knowledge', 'skipped', '今日知识学习已完成', true)
     } else {
       this.options.onStep?.('knowledge', 'active', '正在阅读知识文章')
-      const outcome = await this.client.studyKnowledge()
+      const outcome = await this.client.studyKnowledge(this.options.knowledgePreset)
       record('knowledge', outcome.status, outcome.message, outcome.status === 'completed')
       board = await this.client.getTaskBoard()
     }
