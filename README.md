@@ -37,19 +37,22 @@ npm run test         # 单元测试（node:test + tsx）
 npm run format       # Prettier
 npm run probe        # 命令行联调（见 src/cli/probe.ts）
 
-npm run build:win    # 打包 Windows（配置待完善）
+npm run build:win    # 打包 Windows 安装包（dist/PrimeLearn-<version>-setup.exe）
 ```
+
+> `npm run dev` / `npm run start` 会经 `scripts/electron-env.mjs` 启动，自动清除
+> `ELECTRON_RUN_AS_NODE`，避免被宿主进程带成纯 Node 模式而静默退出。
 
 ## 配置
 
 复制 `.env.example` 为 `.env` 并填写（`.env` 已被忽略，不会提交）：
 
-| 变量 | 说明 |
-|---|---|
-| `PRIMELEARN_BASE_URL` | 平台地址；未配置时跳过无人值守调度 |
-| `PRIMELEARN_IDCARD` | 联调账号证件号（仅用于空库时初始化测试账号） |
-| `PRIMELEARN_PASSWORD` | 联调账号密码 |
-| `PRIMELEARN_DATA_DIR` | 数据目录，默认 `userData/data` |
+| 变量                  | 说明                                         |
+| --------------------- | -------------------------------------------- |
+| `PRIMELEARN_BASE_URL` | 平台地址；未配置时跳过无人值守调度           |
+| `PRIMELEARN_IDCARD`   | 联调账号证件号（仅用于空库时初始化测试账号） |
+| `PRIMELEARN_PASSWORD` | 联调账号密码                                 |
+| `PRIMELEARN_DATA_DIR` | 数据目录，默认 `userData/data`               |
 
 联调可选：`PRIMELEARN_HOLD_SECONDS`、`PRIMELEARN_FORCED_SESSIONS`、`PRIMELEARN_CHECKIN_RETRIES`、`PRIMELEARN_CHECKIN_DELAY_SECONDS`。
 
