@@ -149,7 +149,27 @@ async function probeEsdtTimestamps(client: PlatformClient): Promise<void> {
     }
   }
 
-  // 写接口另测：把当前题库原样保存回去（幂等），观察时间戳是否被校验。
+  // 进入考试也是全 Esdt 参数：用不存在的 ksmxid 探测，不会真正开考。
+  // 若返回业务错误（考试不存在/参数错误）说明解密与时间戳校验都通过；
+  // 若返回时间戳类错误，说明平台确实校验新鲜度。
+  console.log('\n进入考试（全 Esdt 参数，使用不存在的 ksmxid，零副作用）：')
+  const fakeKsmxid = '00000000-0000-4000-8000-000000000000'
+  for (const offsetSeconds of [0, 86_400, -86_400]) {
+    const offsetMs = offsetSeconds * 1000
+    try {
+      Date.now = () => realNow() + offsetMs
+      const result = await client.enterExam(fakeKsmxid, 1)
+      console.log(
+        `  ${formatOffset(offsetSeconds)}：平台已受理请求（success=${result.success}）→ ${redactSensitive(result.message || '（无文案）')}`
+      )
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      console.log(`  ${formatOffset(offsetSeconds)}：请求失败 → ${redactSensitive(message)}`)
+    } finally {
+      Date.now = realNow
+    }
+  }
+
   const currentBankId = client.getExamTypeId()
   if (!currentBankId) {
     console.log('\n未读取到当前题库 ID，跳过写接口测试。')
