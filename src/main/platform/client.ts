@@ -367,10 +367,30 @@ export class PlatformClient {
 
   async getKnowledgeArticles(category: KnowledgeCategory): Promise<KnowledgeArticle[]> {
     const userId = this.requireUserId()
-    const body = await this.http.get(
-      `/LearnManger/L_KnowledgeSubject/GetStudyOne?typeid=${encodeURIComponent(category.knowledgeTypeId)}&pid=${encodeURIComponent(userId)}&page=1&rows=5`
-    )
-    return parseKnowledgeArticles(body)
+    const rows = 100
+    const all: KnowledgeArticle[] = []
+    const seen = new Set<string>()
+
+    for (let page = 1; page <= 20; page += 1) {
+      const body = await this.http.get(
+        `/LearnManger/L_KnowledgeSubject/GetStudyOne?typeid=${encodeURIComponent(category.knowledgeTypeId)}&pid=${encodeURIComponent(userId)}&page=${page}&rows=${rows}`
+      )
+      const list = parseKnowledgeArticles(body)
+      let added = 0
+      for (const article of list) {
+        if (!seen.has(article.knowledgeSubjectId)) {
+          seen.add(article.knowledgeSubjectId)
+          all.push(article)
+          added += 1
+        }
+      }
+      // 空页或没有新增（平台忽略分页参数）时停止
+      if (list.length === 0 || (page > 1 && added === 0)) {
+        break
+      }
+    }
+
+    return all
   }
 
   private async getCoursewareChildren(category: CoursewareCategory): Promise<CoursewareCategory[]> {

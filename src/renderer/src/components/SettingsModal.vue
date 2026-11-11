@@ -108,6 +108,9 @@ const validationMessage = computed(() => {
   if (!settingsForm.readingCategoryId) {
     return '请设置阅读预设（至少选择一级分类）'
   }
+  if (!settingsForm.readingArticleId) {
+    return '请选择一篇阅读文章'
+  }
   return '配置完整 · 保存后对所有账号生效'
 })
 const hasValidationError = computed(
@@ -491,6 +494,11 @@ async function saveSettings(): Promise<void> {
     return
   }
 
+  if (!settingsForm.readingArticleId) {
+    emit('notify', '请选择一篇阅读文章')
+    return
+  }
+
   settingsSaving.value = true
   try {
     const result = await window.api.settings.save({ ...settingsForm })
@@ -807,7 +815,7 @@ async function saveSettings(): Promise<void> {
           <section v-else-if="settingsPane === 'reading'" class="pane">
             <p class="pane-lead">
               按「一级分类 → 子分类 →
-              文章」选择每天阅读的文章。未指定文章时，按分类顺序使用第一篇可用文章；预设文章失效时，可开启下方回退。
+              文章」选择每天阅读的文章，文章为必选。预设文章失效时，可开启下方回退。
             </p>
 
             <div v-if="hasEnabledAccount" class="pane-meta">
@@ -873,7 +881,7 @@ async function saveSettings(): Promise<void> {
                   class="input"
                   @change="onReadingArticleChange"
                 >
-                  <option value="">不指定（取首篇可用）</option>
+                  <option value="" disabled>请选择文章</option>
                   <option
                     v-for="article in readingArticlesList"
                     :key="article.knowledgeSubjectId"
