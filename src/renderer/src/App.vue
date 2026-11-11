@@ -819,19 +819,14 @@ async function submitAdd(): Promise<void> {
   try {
     const added = await window.api.accounts.add({ idCard, password: form.password })
     if (!added.ok) {
+      // 平台登录探测失败时主进程不会落库，直接提示原因。
       message.value = added.error.message
       return
     }
 
-    message.value = '账号已保存，正在校验登录'
-    const verified = await window.api.accounts.verify(added.data.id)
-    if (verified.ok && verified.data.success) {
-      message.value = `${verified.data.name || '账号'} 校验通过`
-      pushLog(`${verified.data.name || '账号'} 校验通过`)
-    } else {
-      message.value = verified.ok ? verified.data.message : verified.error.message
-    }
-
+    const name = added.data.name || '账号'
+    message.value = `${name} 校验通过，账号已保存`
+    pushLog(`${name} 校验通过，账号已保存`)
     showAdd.value = false
     form.idCard = ''
     form.password = ''
@@ -1265,7 +1260,7 @@ onBeforeUnmount(() => {
         <footer class="modal-foot">
           <button class="btn" type="button" @click="showAdd = false">取消</button>
           <button class="btn primary" type="button" :disabled="saving" @click="submitAdd">
-            {{ saving ? '校验中…' : '保存并校验' }}
+            {{ saving ? '校验中…' : '校验并保存' }}
           </button>
         </footer>
       </div>

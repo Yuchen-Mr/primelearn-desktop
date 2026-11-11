@@ -12,6 +12,7 @@ import {
 import type { RuntimeRegistry } from '../automation/runtime-registry'
 import { PlatformClient } from '../platform/client'
 import { storeFileKey, todayKey } from '../platform/exam-session-store'
+import type { LoginResult } from '../platform/types'
 import { ProgressStore } from '../platform/progress-store'
 import type { AccountStore } from '../storage/account-store'
 
@@ -83,7 +84,7 @@ export function registerAccountIpc(
 
   ipcMain.handle(
     ACCOUNT_CHANNELS.add,
-    (_event, input: Partial<AddAccountInput> | undefined): IpcResult<AccountDto> => {
+    async (_event, input: Partial<AddAccountInput> | undefined): Promise<IpcResult<AccountDto>> => {
       const idCard = typeof input?.idCard === 'string' ? input.idCard.trim() : ''
       const password = typeof input?.password === 'string' ? input.password : ''
       if (!isValidIdCard(idCard)) {
@@ -92,15 +93,28 @@ export function registerAccountIpc(
       if (!password) {
         return failure('INVALID_PASSWORD', '密码不能为空')
       }
+      if (!baseUrl) {
+        return failure('NO_BASE_URL', '未配置平台地址，无法校验登录，账号未保存')
+      }
+
+      // 先做平台登录探测，探测失败直接返回，账号不落库。
+      let login: LoginResult
+      try {
+        const client = new PlatformClient({ baseUrl, idCard, password })
+        login = (await client.login()).login
+      } catch (error) {
+        return failure('LOGIN_FAILED', `登录校验失败，账号未保存：${describe(error)}`)
+      }
 
       try {
-        return success(
-          accounts.add({
-            idCard,
-            password,
-            name: typeof input?.name === 'string' ? input.name : undefined
-          })
-        )
+        const created = accounts.add({
+          idCard,
+          password,
+          name: typeof input?.name === 'string' ? input.name : undefined
+        })
+        accounts.markLogin(created.id, login.userId, login.userName)
+        const saved = accounts.list().find((account) => account.id === created.id) ?? created
+        return success(saved)
       } catch (error) {
         return failure('STORE_ERROR', describe(error))
       }
