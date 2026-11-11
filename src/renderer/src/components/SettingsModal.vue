@@ -874,6 +874,8 @@ async function saveSettings(): Promise<void> {
               <div class="hintline">超过保留天数的日志文件会自动清理（1–90 天）。</div>
             </div>
 
+            <div class="hintline">请求/响应报文会脱敏后单独留档，保留 7 天。</div>
+
             <div class="grid-2">
               <button class="btn" type="button" @click="sendTestNotification">发送测试通知</button>
               <button class="btn" type="button" @click="openLogDirAction">打开日志目录</button>

@@ -232,8 +232,8 @@ export interface SchedulerStatusDto {
   paused: boolean
 }
 
-/** 运行日志等级。 */
-export type LogLevel = 'info' | 'warn' | 'error'
+/** 运行日志等级；write 表示平台写操作（签到/上报/交卷/结算等）。 */
+export type LogLevel = 'info' | 'write' | 'warn' | 'error'
 
 /** 一条运行日志；同时用于落盘与实时推送。 */
 export interface DailyLogDto {

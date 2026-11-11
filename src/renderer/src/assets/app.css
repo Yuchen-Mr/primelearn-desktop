@@ -580,6 +580,9 @@
 .log.warn .log-text {
   color: var(--warn);
 }
+.log.write .log-text {
+  color: var(--accent);
+}
 .log.error .log-text {
   color: var(--danger);
 }

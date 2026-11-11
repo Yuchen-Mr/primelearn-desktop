@@ -21,6 +21,11 @@ export function classifyLogLevel(message: string): DailyLogDto['level'] {
     return 'warn'
   }
 
+  // 平台写操作：签到、学习上报、开考、交卷、结算、切库等
+  if (/签到|上报|交卷|结算|开考|创建考试|切换题库|题库保存|已阅读|完成阅读|入队/.test(message)) {
+    return 'write'
+  }
+
   return 'info'
 }
 

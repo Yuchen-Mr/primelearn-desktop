@@ -74,6 +74,14 @@ watch(logsCollapsed, (collapsed) => {
         </button>
         <button
           class="chip"
+          :class="{ active: logFilter === 'write' }"
+          type="button"
+          @click="logFilter = 'write'"
+        >
+          写操作
+        </button>
+        <button
+          class="chip"
           :class="{ active: logFilter === 'warn' }"
           type="button"
           @click="logFilter = 'warn'"

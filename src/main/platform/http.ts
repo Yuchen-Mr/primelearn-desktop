@@ -9,6 +9,40 @@ interface RequestOptions {
   referer?: string
 }
 
+/** 请求/响应报文留档条目；由主进程注入的 sink 落盘。 */
+export interface HttpArchiveEntry {
+  at: number
+  method: 'GET' | 'POST'
+  path: string
+  requestBody?: string
+  status?: number
+  responseBody?: string
+  error?: string
+  elapsedMs?: number
+}
+
+export type HttpArchiveSink = (entry: HttpArchiveEntry) => void
+
+let archiveSink: HttpArchiveSink | null = null
+
+/** 设置报文留档 sink；传 null 关闭。 */
+export function setHttpArchiveSink(sink: HttpArchiveSink | null): void {
+  archiveSink = sink
+}
+
+function recordHttp(entry: HttpArchiveEntry): void {
+  try {
+    archiveSink?.(entry)
+  } catch {
+    // 留档失败不影响请求
+  }
+}
+
+function shouldStoreResponseBody(path: string): boolean {
+  // 登录响应含会话哈希，正文不入档
+  return !path.startsWith('/PersonWap/GetPersonInfo')
+}
+
 /** 单账号 Cookie 容器，避免多账号共享会话。 */
 class CookieJar {
   private readonly values = new Map<string, string>()
@@ -174,6 +208,7 @@ export class PlatformHttp {
     }
 
     const startedAt = Date.now()
+    const requestBody = body?.toString()
     let response: Response
     try {
       response = await fetch(new URL(path, this.baseUrl + '/'), {
@@ -184,16 +219,45 @@ export class PlatformHttp {
         signal: AbortSignal.timeout(options.timeoutMs ?? 30_000)
       })
     } catch (error) {
-      throw describeFetchError(error, Date.now() - startedAt)
+      const requestError = describeFetchError(error, Date.now() - startedAt)
+      recordHttp({
+        at: Date.now(),
+        method,
+        path,
+        requestBody,
+        error: requestError.message,
+        elapsedMs: Date.now() - startedAt
+      })
+      throw requestError
     }
 
     this.cookies.store(response.headers)
 
     if (!response.ok) {
+      const errorText = await response.text().catch(() => '')
+      recordHttp({
+        at: Date.now(),
+        method,
+        path,
+        requestBody,
+        status: response.status,
+        responseBody: errorText,
+        elapsedMs: Date.now() - startedAt
+      })
       throw this.describeHttpError(response, path)
     }
 
-    return response.text()
+    const text = await response.text()
+    recordHttp({
+      at: Date.now(),
+      method,
+      path,
+      requestBody,
+      status: response.status,
+      responseBody: shouldStoreResponseBody(path) ? text : undefined,
+      elapsedMs: Date.now() - startedAt
+    })
+    return text
   }
 
   private describeHttpError(response: Response, path: string): PlatformRequestError {

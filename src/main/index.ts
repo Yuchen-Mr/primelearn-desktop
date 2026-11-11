@@ -19,6 +19,8 @@ import {
 } from '../shared/ipc'
 import { classifyLogLevel, RunLogStore } from './logging/run-log-store'
 import { redactSensitive } from './logging/redact'
+import { HttpArchiveStore } from './logging/http-archive'
+import { setHttpArchiveSink } from './platform/http'
 import { PlatformClient } from './platform/client'
 import { ExamSessionStore, storeFileKey, todayKey } from './platform/exam-session-store'
 import { ProgressStore, createProgressSnapshot } from './platform/progress-store'
@@ -393,6 +395,10 @@ app.whenReady().then(() => {
   const settings = new SettingsStore(join(dataDir, 'settings.json'))
   const logStore = new RunLogStore(join(dataDir, 'logs'))
   logStore.prune(settings.get().logRetentionDays)
+  // 请求/响应报文脱敏留档（单独目录，保留 7 天）
+  const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
+  httpArchive.prune(7)
+  setHttpArchiveSink((entry) => httpArchive.append(entry))
   registerAccountIpc(accounts, baseUrl, dataDir, runtime)
   registerLogsIpc(logStore)
 
