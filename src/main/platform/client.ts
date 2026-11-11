@@ -17,6 +17,7 @@ import {
   parseSettlement
 } from './exam-parsers'
 import { PlatformHttp, PlatformRequestError } from './http'
+import type { WriteGate } from './write-gate'
 import type { ExamBankDto, ExamStyleDto, ExamUnitDto, ExamYearDto } from '../../shared/ipc'
 import { createMobileSettlementPayload } from './mobile-settlement'
 import {
@@ -57,6 +58,8 @@ export interface PlatformCredentials {
   baseUrl: string
   idCard: string
   password: string
+  /** 写操作闸门；多账号并行时串行化写请求。 */
+  gate?: WriteGate
 }
 
 const MAX_CATEGORIES_TO_SCAN = 5
@@ -97,6 +100,7 @@ export class PlatformClient {
   private readonly esdt = new EsdtV2Cipher()
   private readonly idCard: string
   private readonly password: string
+  private readonly gate?: WriteGate
   private loginResult: LoginResult | null = null
   private firstIndex: FirstIndexInfo | null = null
   private boardObserver: ((snapshot: TaskBoardSnapshot) => void) | null = null
@@ -105,6 +109,12 @@ export class PlatformClient {
     this.http = new PlatformHttp(credentials.baseUrl)
     this.idCard = credentials.idCard
     this.password = credentials.password
+    this.gate = credentials.gate
+  }
+
+  /** 平台写操作统一走闸门，避免多账号并发写。 */
+  private write<T>(task: () => Promise<T>): Promise<T> {
+    return this.gate ? this.gate.run(task) : task()
   }
 
   /** 注册任务板快照回调；用于把最新进度落盘给界面。 */
@@ -195,8 +205,10 @@ export class PlatformClient {
       return { task: '签到', status: 'skipped', message: '今日已签到' }
     }
 
-    const body = await this.http.get(
-      `/ArchiveManger/D_PersonAccumulate/CheckInOne?pid=${this.encryptedParam(userId)}`
+    const body = await this.write(() =>
+      this.http.get(
+        `/ArchiveManger/D_PersonAccumulate/CheckInOne?pid=${this.encryptedParam(userId)}`
+      )
     )
     const result = parseCheckIn(body)
 
@@ -271,8 +283,10 @@ export class PlatformClient {
   private async readKnowledgeArticle(zsid: string, title: string): Promise<TaskOutcome> {
     const userId = this.requireUserId()
     const result = parseOperation(
-      await this.http.get(
-        `/ArchiveManger/D_PersonAccumulate/StudyKnowledgeOne?pid=${this.encryptedParam(userId)}&zsid=${this.encryptedParam(zsid)}`
+      await this.write(() =>
+        this.http.get(
+          `/ArchiveManger/D_PersonAccumulate/StudyKnowledgeOne?pid=${this.encryptedParam(userId)}&zsid=${this.encryptedParam(zsid)}`
+        )
       )
     )
 
@@ -326,17 +340,19 @@ export class PlatformClient {
 
         const seconds = Math.min(VIDEO_STUDY_SECONDS, Math.max(target.detail.videoTime, 1))
         const result = parseOperation(
-          await this.http.postForm('/ArchiveManger/D_PersonStuday/SetCourseStudyTimeOne', {
-            CoursewareDetailId: target.detail.id,
-            pid: userId,
-            studytime: String(seconds),
-            examtypeid: examTypeId,
-            CourseAccumulate: '1',
-            CourseOneMaxAccumulate: '300',
-            CourseMaxAccumulate: '1',
-            CourseAccumulateId: 'spxxid',
-            Position: '0'
-          })
+          await this.write(() =>
+            this.http.postForm('/ArchiveManger/D_PersonStuday/SetCourseStudyTimeOne', {
+              CoursewareDetailId: target.detail.id,
+              pid: userId,
+              studytime: String(seconds),
+              examtypeid: examTypeId,
+              CourseAccumulate: '1',
+              CourseOneMaxAccumulate: '300',
+              CourseMaxAccumulate: '1',
+              CourseAccumulateId: 'spxxid',
+              Position: '0'
+            })
+          )
         )
 
         if (result.success) {
@@ -555,10 +571,12 @@ export class PlatformClient {
 
   /** 保存题库（写入账号当前学习题库）。 */
   async saveExamBank(examTypeId: string): Promise<{ success: boolean; message: string }> {
-    const body = await this.http.postForm('/ArchiveManger/D_PersonManager/SaveExamTypeIdsOne', {
-      pid: this.encrypt(this.requireUserId()),
-      ExamTypeIds: this.encrypt(examTypeId)
-    })
+    const body = await this.write(() =>
+      this.http.postForm('/ArchiveManger/D_PersonManager/SaveExamTypeIdsOne', {
+        pid: this.encrypt(this.requireUserId()),
+        ExamTypeIds: this.encrypt(examTypeId)
+      })
+    )
     return parseOperation(body)
   }
 
@@ -576,15 +594,17 @@ export class PlatformClient {
 
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const body = await this.http.postForm(
-          '/Home/CreateTempExamOne',
-          {
-            PaperId: paperId,
-            PersonId: userId,
-            IDNumber: '',
-            type: String(type)
-          },
-          { timeoutMs: 90_000 }
+        const body = await this.write(() =>
+          this.http.postForm(
+            '/Home/CreateTempExamOne',
+            {
+              PaperId: paperId,
+              PersonId: userId,
+              IDNumber: '',
+              type: String(type)
+            },
+            { timeoutMs: 90_000 }
+          )
         )
         return parseCreatedKsmxid(body)
       } catch (error) {
@@ -604,17 +624,19 @@ export class PlatformClient {
   /** 进入考试；模拟 style=1，手机 style=0，参数全部 Esdt v2。 */
   async enterExam(ksmxid: string, style: 0 | 1): Promise<{ success: boolean; message: string }> {
     const userId = this.requireUserId()
-    const body = await this.http.postForm('/P_ExamDetail/SetOnlineTestOne', {
-      ksmxid: this.encrypt(ksmxid),
-      showBZDA: this.encrypt('0'),
-      style: this.encrypt(String(style)),
-      vErr: this.encrypt('-1'),
-      nc: this.encrypt(''),
-      r: this.encrypt(''),
-      e: this.encrypt(''),
-      b: this.encrypt(''),
-      pid: this.encrypt(userId)
-    })
+    const body = await this.write(() =>
+      this.http.postForm('/P_ExamDetail/SetOnlineTestOne', {
+        ksmxid: this.encrypt(ksmxid),
+        showBZDA: this.encrypt('0'),
+        style: this.encrypt(String(style)),
+        vErr: this.encrypt('-1'),
+        nc: this.encrypt(''),
+        r: this.encrypt(''),
+        e: this.encrypt(''),
+        b: this.encrypt(''),
+        pid: this.encrypt(userId)
+      })
+    )
     return parseOperation(body)
   }
 
@@ -629,31 +651,37 @@ export class PlatformClient {
     answer: string,
     ksmxid: string
   ): Promise<{ success: boolean; message: string }> {
-    const body = await this.http.postForm('/Home/DoWriteAnswerAll', {
-      answer,
-      ksmxid
-    })
+    const body = await this.write(() =>
+      this.http.postForm('/Home/DoWriteAnswerAll', {
+        answer,
+        ksmxid
+      })
+    )
     return parseExamSubmit(body)
   }
 
   /** 模拟考试结算。 */
   async settleMockExam(ksmxid: string): Promise<ExamSettlementResult> {
-    const body = await this.http.postForm('/Home/CEndTimeMobil', {
-      ksmxid,
-      mxid2: '',
-      mxid3: ''
-    })
+    const body = await this.write(() =>
+      this.http.postForm('/Home/CEndTimeMobil', {
+        ksmxid,
+        mxid2: '',
+        mxid3: ''
+      })
+    )
     return parseSettlement(body)
   }
 
   /** 手机考试结算；RSA 公钥必须来自本场考试页 vData.my。 */
   async settleMobileExam(ksmxid: string, rsaPublicKeyXml: string): Promise<ExamSettlementResult> {
     const { mxid2, mxid3 } = createMobileSettlementPayload(ksmxid, rsaPublicKeyXml)
-    const body = await this.http.postForm('/Home/CEndTimeOne', {
-      ksmxid,
-      mxid2,
-      mxid3
-    })
+    const body = await this.write(() =>
+      this.http.postForm('/Home/CEndTimeOne', {
+        ksmxid,
+        mxid2,
+        mxid3
+      })
+    )
     return parseSettlement(body)
   }
 

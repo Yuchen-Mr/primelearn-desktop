@@ -40,6 +40,10 @@ export interface ExamRunnerOptions extends ExamRunConfig {
   forcedSessions?: number
   /** 距零点不足多少分钟就停止开新场，默认 5 分钟。 */
   stopBeforeMidnightMinutes?: number
+  /** 整轮截止时间（epoch ms）；留出结算预留时间后不再开新场。 */
+  deadlineAt?: number
+  /** 相邻交卷间隔的随机抖动秒数，避免同类型多场在同一秒提交。 */
+  submitGapJitterSeconds?: number
   /** 不传时不做持久化。 */
   store?: ExamSessionStore
   /** 本轮/场次运行状态变化；传 null 表示本轮结束。 */
@@ -521,9 +525,10 @@ export class ExamRunner {
 
     if (session.stage === 'opened') {
       const target = session.openedAt + Math.max(0, holdSeconds) * 1000
+      const jitterMs = this.randomSubmitJitterMs()
       const earliest = Math.max(
         target,
-        active.lastSubmitAt + this.options.submitGapSeconds * 1000,
+        active.lastSubmitAt + this.options.submitGapSeconds * 1000 + jitterMs,
         active.reviewFinishedAt
       )
       this.activeSession = session
@@ -696,10 +701,23 @@ export class ExamRunner {
     return answeredQuestionCount(item?.state ?? '')
   }
 
-  /** 距下一个零点不足 N 分钟时不再开新场。 */
+  /** 交卷间隔的随机抖动；未配置时为 0。 */
+  private randomSubmitJitterMs(): number {
+    const jitterSeconds = Math.max(0, this.options.submitGapJitterSeconds ?? 0)
+    return jitterSeconds > 0 ? Math.floor(Math.random() * (jitterSeconds + 1)) * 1000 : 0
+  }
+
+  /** 距截止时间（或零点）不足预留时间时不再开新场。 */
   private shouldStopOpening(): boolean {
-    const now = new Date()
-    const minutes = now.getHours() * 60 + now.getMinutes()
+    const reserveMs = (this.options.stopBeforeMidnightMinutes ?? 5) * 60 * 1000
+    const now = Date.now()
+
+    if (this.options.deadlineAt && now + reserveMs >= this.options.deadlineAt) {
+      return true
+    }
+
+    const date = new Date(now)
+    const minutes = date.getHours() * 60 + date.getMinutes()
     return 24 * 60 - minutes <= (this.options.stopBeforeMidnightMinutes ?? 5)
   }
 
