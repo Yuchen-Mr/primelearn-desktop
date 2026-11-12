@@ -1,17 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { DailyLogDto } from '../../../shared/ipc'
 import type { BoardSummary, DetailView, TaskCell, TaskColumn } from '../view-types'
 
 const props = defineProps<{
   view: DetailView | null
   tasks: TaskCell[]
   columns: readonly TaskColumn[]
-  logs: DailyLogDto[]
   boardSummary: BoardSummary
 }>()
-
-const emit = defineEmits<{ openLogs: [] }>()
 
 /** criterion → 中文名；缺失时回退 criterion。 */
 const labelOf = computed<Record<string, string>>(() => {
@@ -21,9 +17,6 @@ const labelOf = computed<Record<string, string>>(() => {
   }
   return map
 })
-
-/** 最近 3 条日志（其余点「查看全部」）。 */
-const recentLogs = computed(() => props.logs.slice(-3).reverse())
 
 /** 任务状态：ok=完成，warn/run=进行中，其余待执行。 */
 function taskState(cell: TaskCell): 'done' | 'active' | 'pending' {
@@ -41,10 +34,6 @@ function statusClass(cls: string): string {
   if (cls === 'run' || cls === 'warn') return 'warn'
   if (cls === 'error' || cls === 'bad') return 'bad'
   return 'idle'
-}
-
-function logTime(at: number): string {
-  return new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
 }
 </script>
 
@@ -170,41 +159,6 @@ function logTime(at: number): string {
           <dt>进度更新</dt>
           <dd>{{ view.progressTime }}</dd>
         </dl>
-      </div>
-
-      <div>
-        <div class="log-head">
-          <span class="section-label">最近日志（仅本次启动）</span>
-          <button class="log-toggle" type="button" @click="emit('openLogs')">
-            查看全部
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              aria-hidden="true"
-            >
-              <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
-            </svg>
-          </button>
-        </div>
-        <div class="log-list">
-          <div
-            v-for="(entry, index) in recentLogs"
-            :key="index"
-            class="log-row"
-            :data-level="entry.level"
-          >
-            <span class="log-time">{{ logTime(entry.at) }}</span>
-            <span class="log-msg">{{ entry.message }}</span>
-          </div>
-          <div v-if="recentLogs.length === 0" class="log-row">
-            <span class="log-time">—</span>
-            <span class="log-msg">本次启动还没有日志</span>
-          </div>
-        </div>
       </div>
     </div>
 
