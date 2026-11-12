@@ -684,6 +684,38 @@ async function saveSettings(): Promise<void> {
             </div>
           </section>
 
+          <section id="pane-log" class="pane">
+            <h3 class="pane-title">通知与日志</h3>
+            <p class="pane-lead">
+              运行日志按天保存；账号失败时可发送系统通知，不打断其余账号运行。
+            </p>
+
+            <label class="checkbox">
+              <input v-model="settingsForm.notifyOnFailure" type="checkbox" />
+              账号失败时发送系统通知
+            </label>
+
+            <div class="field pane-field">
+              <label>运行日志保留天数</label>
+              <input
+                v-model.number="settingsForm.logRetentionDays"
+                class="input"
+                type="number"
+                min="1"
+                max="90"
+              />
+              <div class="hintline">超过保留天数的日志文件会自动清理（1–90 天）。</div>
+            </div>
+
+            <div class="hintline">请求/响应报文会脱敏后单独留档，保留 7 天。</div>
+
+            <div class="grid-2">
+              <button class="btn" type="button" @click="sendTestNotification">发送测试通知</button>
+              <button class="btn" type="button" @click="openLogDirAction">打开日志目录</button>
+            </div>
+            <div v-if="logActionMessage" class="hintline">{{ logActionMessage }}</div>
+          </section>
+
           <section id="pane-exam" class="pane">
             <h3 class="pane-title">题库与试卷</h3>
             <p class="pane-lead">
@@ -1107,38 +1139,6 @@ async function saveSettings(): Promise<void> {
 
               <div v-if="readingError" class="pick-empty">{{ readingError }}</div>
             </template>
-          </section>
-
-          <section id="pane-log" class="pane">
-            <h3 class="pane-title">通知与日志</h3>
-            <p class="pane-lead">
-              运行日志按天保存；账号失败时可发送系统通知，不打断其余账号运行。
-            </p>
-
-            <label class="checkbox">
-              <input v-model="settingsForm.notifyOnFailure" type="checkbox" />
-              账号失败时发送系统通知
-            </label>
-
-            <div class="field pane-field">
-              <label>运行日志保留天数</label>
-              <input
-                v-model.number="settingsForm.logRetentionDays"
-                class="input"
-                type="number"
-                min="1"
-                max="90"
-              />
-              <div class="hintline">超过保留天数的日志文件会自动清理（1–90 天）。</div>
-            </div>
-
-            <div class="hintline">请求/响应报文会脱敏后单独留档，保留 7 天。</div>
-
-            <div class="grid-2">
-              <button class="btn" type="button" @click="sendTestNotification">发送测试通知</button>
-              <button class="btn" type="button" @click="openLogDirAction">打开日志目录</button>
-            </div>
-            <div v-if="logActionMessage" class="hintline">{{ logActionMessage }}</div>
           </section>
         </div>
       </div>
