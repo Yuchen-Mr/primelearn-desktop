@@ -91,6 +91,8 @@ export interface RuntimeStepDto {
 export interface RuntimeSessionDto {
   label: string
   type: 1 | 2
+  /** points=为积分开考；filler=只为补题数/时长的补位场。 */
+  purpose: 'points' | 'filler'
   stage: 'opened' | 'submitted' | 'settled' | 'verified'
   questionCount: number
   points: number

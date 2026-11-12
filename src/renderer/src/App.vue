@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -172,7 +172,9 @@ const reconciliation = computed(() => {
     return '复核中'
   }
 
-  const missed = verified.filter((session) => session.points <= 0)
+  const missed = verified.filter(
+    (session) => session.points <= 0 && (session.purpose ?? 'points') !== 'filler'
+  )
   return missed.length > 0 ? `${missed.length} 场未到账` : '全部到账'
 })
 
@@ -337,7 +339,7 @@ const selectedBoard = computed<BoardSummary>(() => {
   const days = items.consecutiveSignDays
   const should =
     signTask && days !== null && days !== undefined
-      ? otherMax + Math.min(signTask.max, Math.max(0, days))
+      ? otherMax + Math.min(signTask.max, Math.max(1, days))
       : totalMax
 
   const received =

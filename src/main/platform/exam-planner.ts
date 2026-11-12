@@ -1,4 +1,4 @@
-﻿import type { TaskBoard, TaskItem } from './types'
+import type { TaskBoard, TaskItem } from './types'
 
 /** 单轮考试执行配置；对应原型里的场次与间隔设置。 */
 export interface ExamRunConfig {
@@ -51,6 +51,8 @@ export interface PlannedExamSession {
   type: 1 | 2
   style: 0 | 1
   label: string
+  /** points=为积分开考；filler=只为补题数/时长的补位场（不校验积分、不补交）。 */
+  purpose: 'points' | 'filler'
 }
 
 export interface ExamRoundPlan {
@@ -201,13 +203,15 @@ export function planExamRound(
   const sessions: PlannedExamSession[] = []
   let mockIndex = 0
   let mobileIndex = 0
+  const pointCount = mockNeeded + mobileNeeded
   types.forEach((type, index) => {
     const label = type === 1 ? `模拟${(mockIndex += 1)}` : `手机${(mobileIndex += 1)}`
     sessions.push({
       index: index + 1,
       type,
       style: type === 1 ? 1 : 0,
-      label
+      label,
+      purpose: index < pointCount ? 'points' : 'filler'
     })
   })
 

@@ -28,6 +28,20 @@ import type {
   TaskBoard
 } from './types'
 
+/**
+ * 补交串行闸门：多账号同时漏记时，补交请求排队执行，
+ * 避免挤在平台写闸门里排队超时。
+ */
+let repairQueue: Promise<unknown> = Promise.resolve()
+function withRepairLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = repairQueue.then(task, task)
+  repairQueue = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
+}
+
 export interface ExamRunnerOptions extends ExamRunConfig {
   /** 状态文件归属的账号标识，用于区分多账号。 */
   accountKey?: string
@@ -54,6 +68,8 @@ export interface ExamRunnerOptions extends ExamRunConfig {
   onState?: (state: ExamRuntimeDto | null) => void
   /** 停止指令；只在轮次之间与开考之前生效。 */
   signal?: AbortSignal
+  /** 每场复核后刷新界面进度（任务板 + 今日积分）。 */
+  refreshProgress?: () => Promise<void>
 }
 
 export interface SessionRunResult {
@@ -207,6 +223,7 @@ export class ExamRunner {
       sessions: round.sessions.map((item) => ({
         label: item.label,
         type: item.type,
+        purpose: item.purpose ?? 'points',
         stage: item.stage,
         questionCount: item.questionCount,
         points: item.points,
@@ -492,7 +509,7 @@ export class ExamRunner {
     if (targetMobile > currentMobile) {
       const extra: PlannedExamSession[] = []
       for (let index = currentMobile + 1; index <= targetMobile; index += 1) {
-        extra.push({ index: 0, type: 2, style: 0, label: `手机${index}` })
+        extra.push({ index: 0, type: 2, style: 0, label: `手机${index}`, purpose: 'filler' })
       }
       active.plan.sessions = [...active.plan.sessions, ...extra]
     } else {
@@ -594,6 +611,7 @@ export class ExamRunner {
           ksmxid,
           type: item.type,
           style: item.style,
+          purpose: item.purpose ?? 'points',
           answer,
           rsaPublicKeyXml: page.rsaPublicKeyXml,
           openedAt: Date.now(),
@@ -706,6 +724,24 @@ export class ExamRunner {
     }
 
     if (session.stage === 'settled') {
+      // 补位场只为补题数/时长，积分任务已封顶，0 分属正常，不校验也不补交。
+      if ((session.purpose ?? 'points') === 'filler') {
+        session.points = 0
+        session.ledgerAvailable = true
+        session.achievement = null
+        session.message = '补位场：只补题数/时长，不计积分'
+        session.stage = 'verified'
+        session.verifiedAt = Date.now()
+        active.reviewFinishedAt = session.verifiedAt
+        this.activeSession = null
+        this.nextSubmitAt = null
+        this.onProgress?.(`【考试】${session.label} 补位场完成（只补题数/时长，不计积分）`)
+        await this.options.refreshProgress?.()
+        this.saveState()
+        this.emitRuntime()
+        return
+      }
+
       await waitUntil((session.settledAt ?? Date.now()) + this.options.reviewGapSeconds * 1000)
       let verification = await this.verify(session)
 
@@ -718,23 +754,33 @@ export class ExamRunner {
         session.repaired += 1
         await waitUntil(active.lastSubmitAt + this.options.submitGapSeconds * 1000)
         this.onProgress?.(`【考试】${session.label} 积分未到账，第 ${session.repaired} 次补交`)
-        const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
-        active.lastSubmitAt = Date.now()
-        session.submitAt = active.lastSubmitAt
-        session.submitSuccess = submit.success
-        if (!submit.success) {
+        try {
+          const submit = await withRepairLock(() =>
+            this.client.submitAnswers(session.answer, session.ksmxid)
+          )
+          active.lastSubmitAt = Date.now()
+          session.submitAt = active.lastSubmitAt
+          session.submitSuccess = submit.success
+          if (!submit.success) {
+            this.saveState()
+            break
+          }
+
+          session.stage = 'submitted'
+          this.saveState()
+          this.emitRuntime()
+          session.settlement = await withRepairLock(() => this.settle(session))
+          session.settledAt = Date.now()
+          session.stage = 'settled'
+          this.saveState()
+          this.emitRuntime()
+        } catch (error) {
+          this.onProgress?.(
+            `【考试】${session.label} 补交失败，先放弃本次补交：${error instanceof Error ? error.message : String(error)}`
+          )
           this.saveState()
           break
         }
-
-        session.stage = 'submitted'
-        this.saveState()
-        this.emitRuntime()
-        session.settlement = await this.settle(session)
-        session.settledAt = Date.now()
-        session.stage = 'settled'
-        this.saveState()
-        this.emitRuntime()
 
         await waitUntil(session.settledAt + this.options.reviewGapSeconds * 1000)
         verification = await this.verify(session)
@@ -754,6 +800,7 @@ export class ExamRunner {
       this.activeSession = null
       this.nextSubmitAt = null
       this.onProgress?.(`【考试】${session.label} 复核：${session.message}`)
+      await this.options.refreshProgress?.()
       this.saveState()
       this.emitRuntime()
     }

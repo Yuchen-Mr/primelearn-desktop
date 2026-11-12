@@ -558,6 +558,23 @@ function createDailyScheduler(
                     ? { holdOverrideSeconds }
                     : {}),
                   ...(forcedSessions !== undefined ? { forcedSessions } : {}),
+                  refreshProgress: async () => {
+                    try {
+                      const latest = await client.refreshFirstIndex()
+                      const latestBoard = await client.getTaskBoard()
+                      progressStore.save(
+                        createProgressSnapshot(
+                          accountKey,
+                          latestBoard,
+                          latest.todayPoints,
+                          todayKey(),
+                          signDays
+                        )
+                      )
+                    } catch {
+                      // 刷新失败不打断运行，界面下次复核再刷新
+                    }
+                  },
                   onState: (state) => runtime.setExam(account.id, state),
                   signal
                 },

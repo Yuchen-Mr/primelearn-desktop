@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+﻿import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ExamRoundPlan } from './exam-planner'
 import type { ExamAchievement, ExamSettlementResult, TaskBoard } from './types'
@@ -12,6 +12,8 @@ export interface PersistedExamSession {
   ksmxid: string
   type: 1 | 2
   style: 0 | 1
+  /** points=为积分开考；filler=补题数/时长的补位场。旧数据可能缺省。 */
+  purpose?: 'points' | 'filler'
   answer: string
   rsaPublicKeyXml: string
   openedAt: number
