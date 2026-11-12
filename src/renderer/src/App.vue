@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -43,6 +43,12 @@ const runtimes = ref<AccountRuntimeDto[]>([])
 const appSettings = ref<ExamSettingsDto | null>(null)
 const now = ref(Date.now())
 const selectedId = ref('')
+const addError = ref('')
+
+function openAdd(): void {
+  addError.value = ''
+  showAdd.value = true
+}
 const logs = ref<DailyLogDto[]>([])
 const message = ref('')
 const showAdd = ref(false)
@@ -656,11 +662,13 @@ async function submitAdd(payload: { idCard: string; password: string }): Promise
     return
   }
 
+  addError.value = ''
   saving.value = true
   try {
     const added = await window.api.accounts.add({ idCard, password: payload.password })
     if (!added.ok) {
       // 平台登录探测失败时主进程不会落库，直接提示原因。
+      addError.value = added.error.message
       message.value = added.error.message
       return
     }
@@ -789,7 +797,7 @@ onBeforeUnmount(() => {
         :task-columns="TASK_COLUMNS"
         @select="selectAccount"
         @menu="openMenu"
-        @add="showAdd = true"
+        @add="openAdd"
       />
       <RunDetail
         :view="detailView"
@@ -827,7 +835,13 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <AddAccountModal v-if="showAdd" :saving="saving" @close="showAdd = false" @submit="submitAdd" />
+    <AddAccountModal
+      v-if="showAdd"
+      :saving="saving"
+      :error="addError"
+      @close="showAdd = false"
+      @submit="submitAdd"
+    />
 
     <SettingsModal
       :open="showSettings"

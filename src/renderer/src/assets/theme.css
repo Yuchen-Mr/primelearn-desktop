@@ -1056,3 +1056,162 @@ button {
   background: var(--color-muted);
   color: var(--color-foreground);
 }
+
+/* ===================== 添加账号弹窗 ===================== */
+
+.modal.add-modal {
+  width: min(680px, 92vw);
+}
+
+.add-modal .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+/* 步骤条 */
+.steps-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.step-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-muted-foreground);
+  white-space: nowrap;
+}
+
+.step-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--color-muted);
+  color: var(--color-muted-foreground);
+}
+
+.step-item.active .step-dot {
+  background: var(--color-primary);
+  color: #fff;
+}
+
+.step-item.active {
+  color: var(--color-primary);
+}
+
+.step-item.done .step-dot {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.step-line {
+  flex: 1;
+  height: 1px;
+  background: var(--color-border-strong);
+  min-width: 16px;
+}
+
+/* 表单两列 */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-lg);
+}
+
+.input.mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.input-wrap {
+  position: relative;
+}
+
+.input-wrap .input {
+  padding-right: 40px;
+}
+
+.toggle-vis {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--color-muted-foreground);
+  transition:
+    background-color var(--transition),
+    color var(--transition);
+}
+
+.toggle-vis:hover {
+  background: var(--color-muted);
+  color: var(--color-foreground);
+}
+
+.field-error {
+  margin: 0;
+  font-size: 11px;
+  color: var(--color-destructive);
+}
+
+/* 错误摘要 */
+.error-summary {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  border-radius: var(--radius-input);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.error-summary h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #991b1b;
+}
+
+.error-link {
+  text-align: left;
+  font-size: 11px;
+  color: #b91c1c;
+  text-decoration: underline;
+  padding: 0;
+}
+
+.submit-error {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-input);
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 11.5px;
+}
+
+.modal-foot .foot-note {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--color-muted-foreground);
+}
+
+.modal-foot .btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
