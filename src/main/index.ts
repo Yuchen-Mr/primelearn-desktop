@@ -1,4 +1,4 @@
-import {
+﻿import {
   app,
   shell,
   BrowserWindow,
@@ -62,6 +62,7 @@ if (licenseQuicOrigin) {
 import { WriteGate } from './platform/write-gate'
 import { ExamSessionStore, storeFileKey, todayKey } from './platform/exam-session-store'
 import { ProgressStore, createProgressSnapshot } from './platform/progress-store'
+import { PaperMetaStore } from './platform/paper-meta-store'
 import { AccountStore, type SecretCipher } from './storage/account-store'
 import { SettingsStore } from './storage/settings-store'
 
@@ -334,6 +335,7 @@ function createDailyScheduler(
       }
 
       const examSettings = settings.get()
+      const paperMeta = new PaperMetaStore(join(dataDir, 'paper-meta.json'))
       const missing: string[] = []
       if (!examSettings.bankId) missing.push('题库')
       if (!examSettings.paperId) missing.push('可考试卷')
@@ -549,6 +551,7 @@ function createDailyScheduler(
                   stopWhenNoProgress: examSettings.stopWhenNoProgress,
                   bankId: examSettings.bankId,
                   bankAlignedAt: Date.now(),
+                  paperMeta,
                   paperId: examSettings.paperId || undefined,
                   deadlineAt,
                   submitGapJitterSeconds: 5,

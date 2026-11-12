@@ -12,6 +12,7 @@ import {
 } from './exam-planner'
 import type { ExamRuntimeDto } from '../../shared/ipc'
 import { ensureExamBank } from './bank-switch'
+import type { PaperMetaStore } from './paper-meta-store'
 import { buildExamAnswer } from './exam-parsers'
 import {
   todayKey,
@@ -48,6 +49,8 @@ export interface ExamRunnerOptions extends ExamRunConfig {
   submitGapJitterSeconds?: number
   /** 不传时不做持久化。 */
   store?: ExamSessionStore
+  /** 试卷题数缓存；用于排程时使用实测题量而不是默认估值。 */
+  paperMeta?: PaperMetaStore
   /** 本轮/场次运行状态变化；传 null 表示本轮结束。 */
   onState?: (state: ExamRuntimeDto | null) => void
   /** 停止指令；只在轮次之间与开考之前生效。 */
@@ -284,10 +287,12 @@ export class ExamRunner {
       }
 
       const studySeconds = await this.readStudySeconds()
+      const knownQuestions =
+        this.options.paperMeta?.get(this.options.paperId ?? '') ?? this.questionCountHint
       const plan = planExamRound(
         before,
         this.options,
-        this.questionCountHint,
+        knownQuestions,
         studySeconds ?? 0,
         this.options.forcedSessions ?? 0
       )
@@ -443,6 +448,99 @@ export class ExamRunner {
     return result
   }
 
+  /**
+   * 首场开考拿到真实题数后，按实测题数重算本轮场次。
+   *
+   * 排程在开考前只能按预设题量估算；这里用实测值把「手机练习 300 题 /
+   * 签到 50 题」所需的手机场次补齐或截断，避免首轮排少了再跑一轮。
+   */
+  private adjustPlanForLearnedQuestionCount(
+    active: PersistedExamRound,
+    questionCount: number
+  ): void {
+    if (!Number.isFinite(questionCount) || questionCount <= 0) {
+      return
+    }
+
+    const exercises = active.before.items.find((item) => item.criterion === 'MobileExercises')
+    if (!exercises) {
+      return
+    }
+
+    const answered = answeredQuestionCount(exercises.state ?? '')
+    const target = exercises.maxAccumulate * this.options.exercisesQuestionsPerPoint
+    const questionGap = Math.max(0, target - answered)
+    if (questionGap <= 0) {
+      return
+    }
+
+    const neededForExercises = Math.ceil(questionGap / questionCount)
+    const neededForSignin =
+      answered < this.options.checkinRequiredQuestions
+        ? Math.ceil((this.options.checkinRequiredQuestions - answered) / questionCount)
+        : 0
+    const desiredMobile = Math.max(1, neededForExercises, neededForSignin)
+
+    const mockCount = active.plan.sessions.filter((s) => s.type === 1).length
+    const currentMobile = active.plan.sessions.filter((s) => s.type === 2).length
+    const cap = Math.max(0, this.options.maxSessions - mockCount)
+    const targetMobile = Math.min(cap, Math.max(currentMobile, desiredMobile))
+    if (targetMobile === currentMobile) {
+      return
+    }
+
+    const opened = new Set(active.sessions.map((session) => session.label))
+    if (targetMobile > currentMobile) {
+      const extra: PlannedExamSession[] = []
+      for (let index = currentMobile + 1; index <= targetMobile; index += 1) {
+        extra.push({ index: 0, type: 2, style: 0, label: `手机${index}` })
+      }
+      active.plan.sessions = [...active.plan.sessions, ...extra]
+    } else {
+      let removable = currentMobile - targetMobile
+      active.plan.sessions = active.plan.sessions.filter((session) => {
+        if (session.type === 2 && removable > 0 && !opened.has(session.label)) {
+          removable -= 1
+          return false
+        }
+        return true
+      })
+    }
+
+    active.plan.sessions = active.plan.sessions.map((session, index) => ({
+      ...session,
+      index: index + 1
+    }))
+    active.plan.requiredSessions = active.plan.sessions.length
+    active.plan.partial = false
+
+    // 场次变了，单场挂机时长随之重算（按剩余时长缺口摊薄）。
+    const studyItem = active.before.items.find((item) => item.criterion === 'StudyTime')
+    const studyGap =
+      studyItem && studyItem.curAccumulate < studyItem.maxAccumulate
+        ? Math.max(
+            0,
+            this.options.requiredStudySeconds - Math.max(0, active.studyBeforeSeconds ?? 0)
+          )
+        : 0
+    if (studyGap > 0 && active.plan.sessions.length > 0) {
+      const raw =
+        Math.ceil((studyGap + this.options.studyBufferSeconds) / active.plan.sessions.length / 60) *
+        60
+      active.plan.holdSeconds = Math.min(
+        this.options.maxHoldSeconds,
+        Math.max(this.options.minHoldSeconds, raw)
+      )
+    }
+
+    this.saveState()
+    this.emitRuntime()
+    this.onProgress?.(
+      `【考试】实测每场 ${questionCount} 题，本轮计划调整为 ${active.plan.sessions.length} 场` +
+        `（手机练习缺 ${questionGap} 题）`
+    )
+  }
+
   private async openSessions(active: PersistedExamRound, paper: ExamPaper | null): Promise<void> {
     let lastActionAt = active.sessions.reduce((max, session) => Math.max(max, session.openedAt), 0)
 
@@ -485,7 +583,12 @@ export class ExamRunner {
         const page = await this.client.getExamPage()
         const answer = buildExamAnswer(page.allQuestionArray)
         const questionCount = answer.split('|').length
+        const firstLearn = this.questionCountHint === undefined
         this.questionCountHint ??= questionCount
+        this.options.paperMeta?.set(active.paperId, questionCount)
+        if (firstLearn) {
+          this.adjustPlanForLearnedQuestionCount(active, questionCount)
+        }
 
         active.sessions.push({
           label: item.label,
