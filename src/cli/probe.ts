@@ -425,18 +425,14 @@ async function dumpArticles(client: PlatformClient): Promise<void> {
   }
 }
 
-function printRoundPlan(
-  plan: ReturnType<typeof planExamRound>,
-  perSessionQuestions: number,
-  studyBufferSeconds: number
-): void {
+function printRoundPlan(plan: ReturnType<typeof planExamRound>, studyBufferSeconds: number): void {
   if (!plan) {
     console.log('考试类任务已完成或无可执行场次。')
     return
   }
 
   console.log(
-    `\n单轮计划：${plan.sessions.length} 场，每场挂机 ${plan.holdSeconds} 秒，缺口（模拟 ${plan.mockGap} / 手机 ${plan.mobileGap} / 题数 ${plan.questionGap} / 时长 ${plan.studyGap} 秒，另加 ${studyBufferSeconds} 秒缓冲；题数按 ${perSessionQuestions} 题/场预估）`
+    `\n单轮计划：${plan.sessions.length} 场，每场挂机 ${plan.holdSeconds} 秒，缺口（模拟 ${plan.mockGap} / 手机 ${plan.mobileGap} / 时长 ${plan.studyGap} 秒，另加 ${studyBufferSeconds} 秒缓冲）`
   )
   for (const session of plan.sessions) {
     console.log(`- ${session.label}：type=${session.type} style=${session.style}`)
@@ -678,7 +674,6 @@ async function main(): Promise<void> {
     }
     printRoundPlan(
       planExamRound(board, config, undefined, todayStudySeconds ?? 0, forcedSessions),
-      config.questionsPerSession,
       config.studyBufferSeconds
     )
 

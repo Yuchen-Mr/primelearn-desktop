@@ -28,7 +28,6 @@ const settingsForm = reactive<ExamSettingsDto>({
   reviewGapMinutes: 2,
   maxRounds: 6,
   maxRepairAttempts: 2,
-  requiredQuestions: 300,
   requiredStudyMinutes: 120,
   stopWhenNoProgress: true,
   bankId: '',
@@ -973,18 +972,6 @@ async function saveSettings(): Promise<void> {
                   />
                   <div class="hintline">补交后再查流水</div>
                 </div>
-                <div class="field">
-                  <label>目标题数</label>
-                  <input
-                    v-model.number="settingsForm.requiredQuestions"
-                    class="input"
-                    type="number"
-                    min="50"
-                    max="1000"
-                    step="10"
-                  />
-                  <div class="hintline">每场题数由试卷决定</div>
-                </div>
               </div>
 
               <div class="grid-2">
@@ -1014,7 +1001,7 @@ async function saveSettings(): Promise<void> {
                 <div class="sum-row">
                   <span>场次构成</span>
                   <b>按缺口动态排 · 最多 {{ settingsForm.maxSessions }} 场</b>
-                  <span class="muted">先补积分，再凑题数/时长</span>
+                  <span class="muted">先补积分，再补时长</span>
                 </div>
                 <div class="sum-row">
                   <span>累计时长</span>
@@ -1029,12 +1016,7 @@ async function saveSettings(): Promise<void> {
                 <div class="sum-row">
                   <span>顺带得分</span>
                   <b>模拟 8 分 · 手机 16 分</b>
-                  <span class="muted">多开的场次只凑时长/题数</span>
-                </div>
-                <div class="sum-row">
-                  <span>题数</span>
-                  <b>目标 {{ settingsForm.requiredQuestions }} 题</b>
-                  <span class="muted">超出不计分</span>
+                  <span class="muted">多开的场次只凑时长</span>
                 </div>
               </div>
 

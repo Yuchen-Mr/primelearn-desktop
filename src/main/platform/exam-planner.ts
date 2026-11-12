@@ -10,6 +10,7 @@ export interface ExamRunConfig {
   maxRepairAttempts: number
   mockPointsPerSession: number
   mobilePointsPerSession: number
+  /** 已废弃：题数不再作为开考目标；保留 0 以免旧配置影响。 */
   requiredQuestions: number
   requiredStudySeconds: number
   questionsPerSession: number
@@ -30,7 +31,7 @@ export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
   maxRepairAttempts: 2,
   mockPointsPerSession: 4,
   mobilePointsPerSession: 8,
-  requiredQuestions: 300,
+  requiredQuestions: 0,
   requiredStudySeconds: 7200,
   questionsPerSession: 100,
   minHoldSeconds: 600,

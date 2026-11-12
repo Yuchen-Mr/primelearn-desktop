@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -195,7 +195,6 @@ function answeredQuestionsOf(accountId: string): number {
 /** 按依赖顺序汇总所有启用账号的待执行动作。 */
 const allPlanRows = computed<PlanRow[]>(() => {
   const rows: PlanRow[] = []
-  const targetQuestions = appSettings.value?.requiredQuestions ?? 300
   const windowOpen = videoWindowOpen(now.value)
 
   for (const account of accounts.value) {
@@ -224,6 +223,7 @@ const allPlanRows = computed<PlanRow[]>(() => {
     const mobile = task('MobileExam')
     const study = task('StudyTime')
     const checkIn = task('CheckIn')
+    const exercisesTarget = task('MobileExercises')?.max ?? 6
 
     if (video && video.cur < video.max) {
       push(
@@ -262,10 +262,10 @@ const allPlanRows = computed<PlanRow[]>(() => {
     }
 
     const answered = answeredQuestionsOf(account.id)
-    if (answered < targetQuestions) {
+    if (answered < exercisesTarget) {
       push(
         'questions',
-        `手机练习：已答 ${answered} 题，还差 ${targetQuestions - answered} 题`,
+        `手机练习：已答 ${answered} 题，还差 ${exercisesTarget - answered} 题`,
         phase === 'exams' ? 'active' : 'pending'
       )
     }

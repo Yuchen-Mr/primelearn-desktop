@@ -14,7 +14,6 @@ export const DEFAULT_EXAM_SETTINGS: ExamSettingsDto = {
   reviewGapMinutes: 2,
   maxRounds: 6,
   maxRepairAttempts: 2,
-  requiredQuestions: 300,
   requiredStudyMinutes: 120,
   stopWhenNoProgress: true,
   bankId: '',
@@ -83,12 +82,6 @@ export function normalizeExamSettings(
       0,
       5,
       DEFAULT_EXAM_SETTINGS.maxRepairAttempts
-    ),
-    requiredQuestions: clamp(
-      source.requiredQuestions,
-      50,
-      1000,
-      DEFAULT_EXAM_SETTINGS.requiredQuestions
     ),
     requiredStudyMinutes: clamp(
       source.requiredStudyMinutes,

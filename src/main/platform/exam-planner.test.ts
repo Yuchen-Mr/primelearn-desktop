@@ -72,7 +72,7 @@ test('examProgressScore 汇总四项进度', () => {
   assert.equal(examProgressScore(b), 4 + 8 + 120 + 50)
 })
 
-test('planExamRound 按积分/题数/时长缺口规划 4 场', () => {
+test('planExamRound 按积分/时长缺口规划 4 场', () => {
   const b = board([
     item('MockExam', 0, 8),
     item('MobileExam', 0, 16),
@@ -87,7 +87,7 @@ test('planExamRound 按积分/题数/时长缺口规划 4 场', () => {
   )
   assert.equal(plan.mockGap, 8)
   assert.equal(plan.mobileGap, 16)
-  assert.equal(plan.questionGap, 300)
+  assert.equal(plan.questionGap, 0)
   assert.equal(plan.studyGap, 7200)
   assert.equal(plan.requiredSessions, 4)
   assert.equal(plan.holdSeconds, 1860)
@@ -118,16 +118,4 @@ test('planExamRound 支持强制场次（联调）', () => {
     plan.sessions.map((s) => s.type),
     [2, 2]
   )
-})
-
-test('planExamRound 用题数提示压缩场次', () => {
-  const b = board([
-    item('MockExam', 8, 8),
-    item('MobileExam', 16, 16),
-    item('MobileExercises', 0, 300, '已答 0 题'),
-    item('StudyTime', 7200, 7200)
-  ])
-  const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 300, 7200)
-  assert.ok(plan)
-  assert.equal(plan.sessions.length, 1)
 })

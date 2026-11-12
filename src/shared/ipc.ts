@@ -1,4 +1,4 @@
-﻿/** 主进程与渲染层之间的通用 IPC 返回结构。 */
+/** 主进程与渲染层之间的通用 IPC 返回结构。 */
 export interface IpcSuccess<T> {
   ok: true
   data: T
@@ -140,7 +140,6 @@ export interface ExamSettingsDto {
   reviewGapMinutes: number
   maxRounds: number
   maxRepairAttempts: number
-  requiredQuestions: number
   /** 目标练习时长（分钟），平台要求超过 2 小时。 */
   requiredStudyMinutes: number
   /** 连续两轮任务板无增长时是否自动停止。 */
