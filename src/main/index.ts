@@ -1,4 +1,4 @@
-﻿import { app, shell, BrowserWindow, ipcMain, Menu, Notification, Tray, safeStorage } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, Menu, Notification, Tray, safeStorage } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'node:fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -10,6 +10,10 @@ import { DailyScheduler } from './automation/daily-scheduler'
 import { RuntimeRegistry } from './automation/runtime-registry'
 import { computeRunDeadline } from './automation/run-window'
 import { registerAccountIpc } from './ipc/accounts'
+import { LicenseCache } from './license/license-cache'
+import { LicenseClient } from './license/license-client'
+import { DEFAULT_LICENSE_ENDPOINT, LICENSE_PUBLIC_KEY_BASE64 } from './license/license-config'
+import { LicenseService, isLicenseAllowed } from './license/license-service'
 import { registerLogsIpc } from './ipc/logs'
 import { registerSettingsIpc, type BankReader, type ReadingReader } from './ipc/settings'
 import { ensureExamBank } from './platform/bank-switch'
@@ -218,7 +222,8 @@ function createDailyScheduler(
   dataDir: string,
   runtime: RuntimeRegistry,
   settings: SettingsStore,
-  logStore: RunLogStore
+  logStore: RunLogStore,
+  license: LicenseService
 ): DailyScheduler {
   const send = (message: string, account = ''): void => {
     const safeMessage = redactSensitive(message)
@@ -337,6 +342,31 @@ function createDailyScheduler(
 
       await warnIfClockSkewed(baseUrl, send)
 
+      // 授权校验：不可用的账号不参与本轮（含断网当天兜底）
+      const runnable: typeof credentials = []
+      for (const account of credentials) {
+        if (signal.aborted) {
+          break
+        }
+
+        const verdict = await license.check(account.id)
+        if (isLicenseAllowed(verdict)) {
+          runnable.push(account)
+          if (verdict.offline) {
+            send('授权服务不可达，使用今日已验证的授权继续运行', account.name)
+          }
+          continue
+        }
+
+        runtime.step(account.id, 'login', 'blocked', `授权不可用：${verdict.message}`)
+        send(`已跳过：${verdict.message}`, account.name)
+      }
+
+      if (runnable.length === 0) {
+        send('所有账号授权均不可用，本次不执行')
+        return false
+      }
+
       const gate = new WriteGate()
       const deadlineAt = computeRunDeadline()
       send(
@@ -355,7 +385,7 @@ function createDailyScheduler(
       const prepared: PreparedAccount[] = []
 
       // 第一步：串行登录 + 对齐题库；写操作密集，避免并发登录触发平台限流。
-      for (const [index, account] of credentials.entries()) {
+      for (const [index, account] of runnable.entries()) {
         if (signal.aborted) {
           send('已收到停止指令，剩余账号不再执行')
           break
@@ -656,11 +686,22 @@ app.whenReady().then(() => {
     settings.get().baseUrl || (process.env.PRIMELEARN_BASE_URL?.trim() ?? '')
   const logStore = new RunLogStore(join(dataDir, 'logs'))
   logStore.prune(settings.get().logRetentionDays)
+  // 授权校验：结果缓存在本地，用于断网当天兜底
+  const licenseCache = new LicenseCache(join(dataDir, 'license-cache.json'))
+  const license = new LicenseService(
+    new LicenseClient({
+      endpoint: DEFAULT_LICENSE_ENDPOINT,
+      publicKeyBase64: LICENSE_PUBLIC_KEY_BASE64,
+      cache: licenseCache
+    }),
+    accounts,
+    licenseCache
+  )
   // 请求/响应报文脱敏留档（单独目录，保留 7 天）
   const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
   httpArchive.prune(7)
   setHttpArchiveSink((entry) => httpArchive.append(entry))
-  registerAccountIpc(accounts, getBaseUrl, dataDir, runtime)
+  registerAccountIpc(accounts, getBaseUrl, dataDir, runtime, license)
   registerLogsIpc(logStore)
 
   /** 用第一个启用账号建一个已登录客户端；设置页读取题库/试卷共用。 */
@@ -786,7 +827,8 @@ app.whenReady().then(() => {
     dataDir,
     runtime,
     settings,
-    logStore
+    logStore,
+    license
   )
   registerSettingsIpc(
     settings,

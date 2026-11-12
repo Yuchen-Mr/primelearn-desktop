@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import {
   ACCOUNT_CHANNELS,
   type AccountDto,
+  type AccountLicenseDto,
   type AccountProgressDto,
   type AccountRuntimeDto,
   type AccountVerifyResult,
@@ -10,6 +11,8 @@ import {
   type IpcResult
 } from '../../shared/ipc'
 import type { RuntimeRegistry } from '../automation/runtime-registry'
+import { isLicenseAllowed, type LicenseService } from '../license/license-service'
+import type { LicenseStatus } from '../license/license-signature'
 import { PlatformClient } from '../platform/client'
 import { storeFileKey, todayKey } from '../platform/exam-session-store'
 import type { LoginResult } from '../platform/types'
@@ -30,6 +33,22 @@ function describe(error: unknown): string {
 
 function isValidIdCard(value: string): boolean {
   return /^\d{15}$/.test(value) || /^\d{17}[\dXx]$/.test(value)
+}
+
+/** 授权状态 → IPC 错误码。 */
+function licenseErrorCode(status: LicenseStatus): string {
+  switch (status) {
+    case 'expired':
+      return 'LICENSE_EXPIRED'
+    case 'revoked':
+      return 'LICENSE_REVOKED'
+    case 'unreachable':
+      return 'LICENSE_UNREACHABLE'
+    case 'invalid':
+      return 'LICENSE_INVALID'
+    default:
+      return 'LICENSE_UNKNOWN'
+  }
 }
 
 /** 读取今天各账号的任务进度快照；没有当天快照的账号不返回。 */
@@ -72,9 +91,30 @@ export function registerAccountIpc(
   accounts: AccountStore,
   getBaseUrl: () => string,
   dataDir: string,
-  runtime: RuntimeRegistry
+  runtime: RuntimeRegistry,
+  license: LicenseService
 ): void {
-  ipcMain.handle(ACCOUNT_CHANNELS.list, () => success(accounts.list()))
+  ipcMain.handle(ACCOUNT_CHANNELS.list, () =>
+    success(accounts.list().map((account) => ({ ...account, license: license.cached(account.id) })))
+  )
+
+  ipcMain.handle(
+    ACCOUNT_CHANNELS.license,
+    async (_event, id: unknown): Promise<IpcResult<AccountLicenseDto>> => {
+      if (typeof id !== 'string') {
+        return failure('INVALID_INPUT', '参数不正确')
+      }
+
+      const verdict = await license.check(id)
+      return success({
+        status: verdict.status,
+        expiresAt: verdict.expiresAt,
+        verifiedAt: verdict.verifiedAt,
+        offline: verdict.offline,
+        message: verdict.message
+      })
+    }
+  )
 
   ipcMain.handle(ACCOUNT_CHANNELS.progress, () => success(readProgress(accounts, dataDir)))
 
@@ -104,6 +144,16 @@ export function registerAccountIpc(
         login = (await client.login()).login
       } catch (error) {
         return failure('LOGIN_FAILED', `登录校验失败，账号未保存：${describe(error)}`)
+      }
+
+      // 授权校验：未授权/过期/撤销/连不上都不保存账号
+      const verdict = await license.checkBeforeAdd({
+        idCard,
+        userId: login.userId,
+        userName: login.userName
+      })
+      if (!isLicenseAllowed(verdict)) {
+        return failure(licenseErrorCode(verdict.status), `${verdict.message}，账号未保存`)
       }
 
       try {

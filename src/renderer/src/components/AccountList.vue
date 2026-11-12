@@ -17,6 +17,29 @@ const emit = defineEmits<{
   add: []
 }>()
 
+/** 授权异常时在账号名后显示小标签；正常授权不打扰。 */
+function licenseTag(account: AccountDto): { text: string; cls: string } | null {
+  const license = account.license
+  if (!license) {
+    return null
+  }
+
+  switch (license.status) {
+    case 'active':
+      return license.offline ? { text: '离线授权', cls: 'info' } : null
+    case 'expired':
+      return { text: '已到期', cls: '' }
+    case 'revoked':
+      return { text: '已撤销', cls: '' }
+    case 'unreachable':
+      return { text: '授权不可达', cls: '' }
+    case 'invalid':
+      return { text: '授权异常', cls: '' }
+    default:
+      return { text: '未授权', cls: '' }
+  }
+}
+
 function planPill(status: PlanRow['status']): string {
   if (status === 'active') {
     return 'run'
@@ -64,7 +87,17 @@ function planLabel(status: PlanRow['status']): string {
         @keydown.enter.prevent="emit('select', row.account.id)"
         @contextmenu.prevent.stop="emit('menu', $event, row.account)"
       >
-        <div class="c-name">{{ row.account.name || '未登录' }}</div>
+        <div class="c-name">
+          {{ row.account.name || '未登录' }}
+          <span
+            v-if="licenseTag(row.account)"
+            class="lic-tag"
+            :class="licenseTag(row.account)?.cls"
+            :title="row.account.license?.message || ''"
+          >
+            {{ licenseTag(row.account)?.text }}
+          </span>
+        </div>
         <div class="c-id">{{ row.account.idCardMasked }}</div>
         <span class="pill" :class="row.status.cls">
           <span class="dot"></span>{{ row.status.text }}

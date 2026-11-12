@@ -14,6 +14,20 @@ export interface IpcFailure {
 
 export type IpcResult<T> = IpcSuccess<T> | IpcFailure
 
+/** 授权状态。 */
+export type LicenseStatusDto =
+  'active' | 'expired' | 'revoked' | 'unknown' | 'unreachable' | 'invalid'
+
+/** 单账号授权信息。 */
+export interface AccountLicenseDto {
+  status: LicenseStatusDto
+  expiresAt: number | null
+  verifiedAt: number
+  /** 是否来自断网兜底（当天已校验过）。 */
+  offline: boolean
+  message: string
+}
+
 /** 账号摘要：不含凭据，可安全传给渲染层。 */
 export interface AccountDto {
   id: string
@@ -24,6 +38,8 @@ export interface AccountDto {
   createdAt: number
   lastLoginAt: number | null
   lastResult: string
+  /** 最近一次授权校验结论；未校验过为 null。 */
+  license?: AccountLicenseDto | null
 }
 
 export interface AddAccountInput {
@@ -308,6 +324,8 @@ export interface AccountApi {
   verify(id: string): Promise<IpcResult<AccountVerifyResult>>
   progress(): Promise<IpcResult<AccountProgressDto[]>>
   runtime(): Promise<IpcResult<AccountRuntimeDto[]>>
+  /** 实时校验单个账号的授权。 */
+  license(id: string): Promise<IpcResult<AccountLicenseDto>>
 }
 
 export const ACCOUNT_CHANNELS = {
@@ -318,7 +336,8 @@ export const ACCOUNT_CHANNELS = {
   updatePassword: 'accounts:updatePassword',
   verify: 'accounts:verify',
   progress: 'accounts:progress',
-  runtime: 'accounts:runtime'
+  runtime: 'accounts:runtime',
+  license: 'accounts:license'
 } as const
 
 /** 主进程推送的单账号运行状态事件。 */

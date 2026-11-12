@@ -36,7 +36,8 @@ const accounts: AccountApi = {
     ipcRenderer.invoke(ACCOUNT_CHANNELS.updatePassword, id, password),
   verify: (id: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.verify, id),
   progress: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.progress),
-  runtime: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.runtime)
+  runtime: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.runtime),
+  license: (id: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.license, id)
 }
 
 const settings: SettingsApi = {
