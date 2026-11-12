@@ -437,13 +437,6 @@ function selectPaper(paper: ExamPaperDto | null): void {
   settingsForm.paperName = paper?.paperName ?? ''
 }
 
-function openReadingPane(): void {
-  settingsPane.value = 'reading'
-  if (hasEnabledAccount.value && readingCategories.value.length === 0) {
-    void loadReadingCategories()
-  }
-}
-
 async function loadReadingCategories(): Promise<void> {
   if (readingLoading.value || !hasEnabledAccount.value) {
     return
@@ -667,50 +660,9 @@ async function saveSettings(): Promise<void> {
         <button class="icon-btn" type="button" aria-label="关闭" @click="requestClose">✕</button>
       </header>
       <div class="policy-body">
-        <nav class="policy-nav" aria-label="设置分组">
-          <button
-            class="pn-item"
-            :class="{ active: settingsPane === 'platform' }"
-            type="button"
-            @click="settingsPane = 'platform'"
-          >
-            平台连接
-          </button>
-          <button
-            class="pn-item"
-            :class="{ active: settingsPane === 'exam' }"
-            type="button"
-            @click="settingsPane = 'exam'"
-          >
-            题库与试卷
-          </button>
-          <button
-            class="pn-item"
-            :class="{ active: settingsPane === 'reading' }"
-            type="button"
-            @click="openReadingPane"
-          >
-            阅读预设
-          </button>
-          <button
-            class="pn-item"
-            :class="{ active: settingsPane === 'plan' }"
-            type="button"
-            @click="settingsPane = 'plan'"
-          >
-            运行计划
-          </button>
-          <button
-            class="pn-item"
-            :class="{ active: settingsPane === 'log' }"
-            type="button"
-            @click="settingsPane = 'log'"
-          >
-            通知与日志
-          </button>
-        </nav>
-        <div class="policy-panes">
-          <section v-if="settingsPane === 'platform'" class="pane">
+        <div class="policy-panes single">
+          <section id="pane-platform" class="pane">
+            <h3 class="pane-title">平台连接</h3>
             <p class="pane-lead">
               平台地址已预置默认值，一般无需修改。如需切换平台，填写新地址（含端口）后保存即可。
             </p>
@@ -732,7 +684,8 @@ async function saveSettings(): Promise<void> {
             </div>
           </section>
 
-          <section v-else-if="settingsPane === 'exam'" class="pane">
+          <section id="pane-exam" class="pane">
+            <h3 class="pane-title">题库与试卷</h3>
             <p class="pane-lead">
               按「单位 → 分类 → 年份 →
               题库」选择执行题库，再从该题库下选择一份可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
@@ -899,7 +852,8 @@ async function saveSettings(): Promise<void> {
             </template>
           </section>
 
-          <section v-else-if="settingsPane === 'plan'" class="pane">
+          <section id="pane-plan" class="pane">
+            <h3 class="pane-title">运行计划</h3>
             <p class="pane-lead">平台要求：累计练习时长超过 2 小时得 10 分，不足得 0 分。</p>
             <div class="hintline warn">
               同账号可并行开多场（已实测：2 场同时进行，逐场交卷、逐场结算不受影响）。
@@ -1045,7 +999,8 @@ async function saveSettings(): Promise<void> {
             </div>
           </section>
 
-          <section v-else-if="settingsPane === 'reading'" class="pane">
+          <section id="pane-reading" class="pane">
+            <h3 class="pane-title">阅读预设</h3>
             <p class="pane-lead">
               按「分类 → 子分类 →
               文章」选择每天阅读的文章；文章为必选。选完一级分类会自动进入下一步。
@@ -1154,7 +1109,8 @@ async function saveSettings(): Promise<void> {
             </template>
           </section>
 
-          <section v-else-if="settingsPane === 'log'" class="pane">
+          <section id="pane-log" class="pane">
+            <h3 class="pane-title">通知与日志</h3>
             <p class="pane-lead">
               运行日志按天保存；账号失败时可发送系统通知，不打断其余账号运行。
             </p>
