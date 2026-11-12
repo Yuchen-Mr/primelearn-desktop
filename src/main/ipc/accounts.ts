@@ -147,7 +147,10 @@ export function registerAccountIpc(
         const client = new PlatformClient({ baseUrl: getBaseUrl(), idCard, password })
         login = (await client.login()).login
       } catch (error) {
-        return failure('LOGIN_FAILED', `登录校验失败，账号未保存：${describe(error)}`)
+        return failure(
+          'LOGIN_FAILED',
+          `登录校验未通过：${describe(error)}。请确认身份证号与平台密码是否正确。`
+        )
       }
 
       // 授权校验：未授权/过期/撤销/连不上都不保存账号
