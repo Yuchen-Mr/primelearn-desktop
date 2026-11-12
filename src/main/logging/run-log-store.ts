@@ -11,6 +11,11 @@ import type { DailyLogDto } from '../../shared/ipc'
 import { todayKey } from '../platform/exam-session-store'
 import { redactSensitive } from './redact'
 
+/** 只保留指定时间点之后的日志；用于"只显示本次启动的日志"。 */
+export function filterLogsSince(entries: DailyLogDto[], since: number): DailyLogDto[] {
+  return entries.filter((entry) => entry.at >= since)
+}
+
 /** 按文案判断日志等级；平台返回的失败信息都带“失败/错误/异常”。 */
 export function classifyLogLevel(message: string): DailyLogDto['level'] {
   if (/失败|错误|异常/.test(message)) {
