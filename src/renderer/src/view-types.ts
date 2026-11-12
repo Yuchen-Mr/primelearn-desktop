@@ -39,6 +39,8 @@ export interface BoardSummary {
   gapAccounts: number
   /** 待补任务数（按账号口径时为该账号的任务缺口数）。 */
   pendingTasks?: number
+  /** 是否有今日任务板快照；false 表示今天还没跑过，界面显示空白。 */
+  hasData?: boolean
 }
 
 /** 列表任务列定义。 */

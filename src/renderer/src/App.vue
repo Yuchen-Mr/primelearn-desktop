@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -326,7 +326,7 @@ const boardSummary = computed<BoardSummary>(() => {
 const selectedBoard = computed<BoardSummary>(() => {
   const items = selected.value ? progressByAccount.value.get(selected.value.id) : undefined
   if (!items) {
-    return { should: 0, received: 0, gap: 0, gapAccounts: 0, pendingTasks: 0 }
+    return { should: 0, received: 0, gap: 0, gapAccounts: 0, pendingTasks: 0, hasData: false }
   }
 
   const otherMax = items.tasks
@@ -345,7 +345,7 @@ const selectedBoard = computed<BoardSummary>(() => {
   const pendingTasks = items.tasks.filter((item) => item.cur < item.max).length
   const gap = Math.max(0, should - received)
 
-  return { should, received, gap, gapAccounts: gap > 0 ? 1 : 0, pendingTasks }
+  return { should, received, gap, gapAccounts: gap > 0 ? 1 : 0, pendingTasks, hasData: true }
 })
 
 function taskOf(accountId: string, criterion: string): AccountProgressDto['tasks'][number] | null {

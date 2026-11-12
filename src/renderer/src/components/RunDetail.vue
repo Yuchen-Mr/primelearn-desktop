@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed } from 'vue'
 import type { BoardSummary, DetailView, TaskCell, TaskColumn } from '../view-types'
 
@@ -53,21 +53,23 @@ function statusClass(cls: string): string {
       <div class="metrics">
         <div class="metric">
           <div class="metric-k">应得</div>
-          <div class="metric-v">{{ boardSummary.should || '—' }}</div>
+          <div class="metric-v">{{ boardSummary.hasData ? boardSummary.should : '—' }}</div>
         </div>
         <div class="metric">
           <div class="metric-k">已到账</div>
-          <div class="metric-v">{{ boardSummary.received }}</div>
+          <div class="metric-v">{{ boardSummary.hasData ? boardSummary.received : '—' }}</div>
         </div>
         <div class="metric">
           <div class="metric-k">缺口</div>
           <div class="metric-v" :class="{ warn: boardSummary.gap > 0 }">
-            {{ boardSummary.should ? boardSummary.gap : '—' }}
+            {{ boardSummary.hasData ? boardSummary.gap : '—' }}
           </div>
         </div>
         <div class="metric">
           <div class="metric-k">待补任务</div>
-          <div class="metric-v">{{ boardSummary.pendingTasks ?? 0 }}</div>
+          <div class="metric-v">
+            {{ boardSummary.hasData ? (boardSummary.pendingTasks ?? 0) : '—' }}
+          </div>
         </div>
       </div>
 
@@ -119,11 +121,23 @@ function statusClass(cls: string): string {
         <div>
           <div class="now-label">{{ view.hasRuntime ? '本场剩余挂机' : '当前状态' }}</div>
           <div class="now-value">
-            {{ view.hasRuntime ? view.stageLine : view.lastResult || '等待开始' }}
+            {{
+              view.hasRuntime
+                ? view.stageLine
+                : boardSummary.hasData
+                  ? view.lastResult || '等待开始'
+                  : '等待开始'
+            }}
           </div>
         </div>
         <div class="now-timer">
-          {{ view.hasRuntime ? view.countdownText : `${view.barPercent}%` }}
+          {{
+            view.hasRuntime
+              ? view.countdownText
+              : boardSummary.hasData
+                ? `${view.barPercent}%`
+                : '—'
+          }}
         </div>
       </div>
 

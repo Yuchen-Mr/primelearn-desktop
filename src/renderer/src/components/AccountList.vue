@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed } from 'vue'
 import type { AccountDto } from '../../../shared/ipc'
 import type { AccountRow, BoardSummary, PlanRow, TaskColumn } from '../view-types'
@@ -47,7 +47,16 @@ function initial(row: AccountRow): string {
 }
 
 /** 任务完成度：value 形如 "4/4"，相等即完成。 */
-function progressOf(row: AccountRow): { done: number; total: number; percent: number } {
+function progressOf(row: AccountRow): {
+  done: number
+  total: number
+  percent: number
+  hasData: boolean
+} {
+  const hasData = row.tasks.some((cell) => {
+    const value = cell.value.trim()
+    return value !== '' && value !== '—'
+  })
   let done = 0
   for (const cell of row.tasks) {
     const match = /^(\d+)\s*\/\s*(\d+)$/.exec(cell.value.trim())
@@ -56,7 +65,7 @@ function progressOf(row: AccountRow): { done: number; total: number; percent: nu
     }
   }
   const total = row.tasks.length || 0
-  return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100) }
+  return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100), hasData }
 }
 
 /** 账号状态样式统一映射到 status.* 系列。 */
@@ -103,8 +112,11 @@ const total = computed(() => props.rows.length)
             </span>
           </span>
           <span class="acct-meta">
-            已完成 {{ progressOf(row).done }} / {{ progressOf(row).total }} · 今日
-            {{ row.score }} 分
+            <template v-if="progressOf(row).hasData">
+              已完成 {{ progressOf(row).done }} / {{ progressOf(row).total }} · 今日
+              {{ row.score }} 分
+            </template>
+            <template v-else>今日暂无数据 · 运行后显示</template>
           </span>
           <span class="progress"><i :style="{ width: `${progressOf(row).percent}%` }"></i></span>
         </span>
