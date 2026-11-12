@@ -1,4 +1,4 @@
-﻿import { ipcMain } from 'electron'
+import { ipcMain } from 'electron'
 import { join } from 'node:path'
 import {
   ACCOUNT_CHANNELS,
@@ -157,7 +157,7 @@ export function registerAccountIpc(
         userName: login.userName
       })
       if (!isLicenseAllowed(verdict)) {
-        return failure(licenseErrorCode(verdict.status), `${verdict.message}，账号未保存`)
+        return failure(licenseErrorCode(verdict.status), `授权校验未通过：${verdict.message}`)
       }
 
       try {

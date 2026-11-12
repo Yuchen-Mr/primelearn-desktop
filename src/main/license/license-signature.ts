@@ -1,4 +1,4 @@
-﻿import { createPublicKey, verify } from 'node:crypto'
+import { createPublicKey, verify } from 'node:crypto'
 
 /** 授权状态；unreachable 表示网络不可达，invalid 表示响应不可信。 */
 export type LicenseStatus = 'active' | 'expired' | 'revoked' | 'unknown' | 'unreachable' | 'invalid'
@@ -50,15 +50,17 @@ export function describeLicenseStatus(status: LicenseStatus, expiresAt: number |
     case 'active':
       return expiresAt ? `已授权，有效期至 ${formatDate(expiresAt)}` : '已授权'
     case 'expired':
-      return expiresAt ? `授权已于 ${formatDate(expiresAt)} 到期` : '授权已过期'
+      return expiresAt
+        ? `授权已于 ${formatDate(expiresAt)} 到期，请联系管理员续期后再添加账号`
+        : '授权已过期，请联系管理员续期后再添加账号'
     case 'revoked':
       return '授权已被撤销'
     case 'unknown':
-      return '未授权，请联系管理员'
+      return '未授权：该身份证号尚未登记使用授权。请联系管理员在授权名单中登记并设置有效期，登记完成后重新添加即可'
     case 'unreachable':
-      return '无法连接授权服务，请检查网络后重试'
+      return '无法连接授权服务：请检查网络连接或稍后重试，本次校验未通过'
     default:
-      return '授权服务响应异常，已拒绝本次校验'
+      return '授权服务响应异常，已拒绝本次校验，请稍后重试或联系管理员'
   }
 }
 
