@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+﻿import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   answeredQuestionCount,
@@ -76,7 +76,7 @@ test('planExamRound 按积分/时长缺口规划 4 场', () => {
   const b = board([
     item('MockExam', 0, 8),
     item('MobileExam', 0, 16),
-    item('MobileExercises', 6, 6, '已答 6 题'),
+    item('MobileExercises', 6, 6, '已答 300 题'),
     item('StudyTime', 0, 7200)
   ])
   const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 0)
@@ -99,31 +99,55 @@ test('planExamRound 全部完成时返回 null', () => {
   const b = board([
     item('MockExam', 8, 8),
     item('MobileExam', 16, 16),
-    item('MobileExercises', 6, 6, '已答 6 题'),
+    item('MobileExercises', 6, 6, '已答 300 题'),
     item('StudyTime', 7200, 7200)
   ])
   assert.equal(planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200), null)
 })
 
-test('planExamRound 积分满但手机练习未满时补一场手机考试', () => {
+test('planExamRound 手机练习按题数缺口补手机考试（100 题/场）', () => {
   const b = board([
     item('MockExam', 8, 8),
     item('MobileExam', 16, 16),
-    item('MobileExercises', 3, 6, '已答 3 题'),
+    item('MobileExercises', 3, 6, '已答 150 题'),
     item('StudyTime', 7200, 7200)
   ])
   const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200)
   assert.ok(plan)
   assert.equal(plan.exercisesGap, 3)
-  assert.equal(plan.sessions.length, 1)
-  assert.equal(plan.sessions[0].type, 2)
+  assert.equal(plan.exercisesQuestionGap, 150)
+  assert.equal(plan.sessions.length, 2)
+  assert.deepEqual(
+    plan.sessions.map((s) => s.type),
+    [2, 2]
+  )
+})
+
+test('planExamRound 小题库时按每场题量放大手机场次并受单轮上限约束', () => {
+  const b = board([
+    item('MockExam', 8, 8),
+    item('MobileExam', 16, 16),
+    item('MobileExercises', 0, 6, '已答 0 题'),
+    item('StudyTime', 7200, 7200)
+  ])
+  // 150 题缺口 / 每场 15 题 = 10 场，超过单轮上限 8 → 排 8 场且 partial
+  const plan = planExamRound(
+    b,
+    { ...DEFAULT_EXAM_RUN_CONFIG, requiredStudySeconds: 7200 },
+    15,
+    7200
+  )
+  assert.ok(plan)
+  assert.equal(plan.exercisesQuestionGap, 300)
+  assert.equal(plan.sessions.length, 8)
+  assert.equal(plan.partial, true)
 })
 
 test('planExamRound 支持强制场次（联调）', () => {
   const b = board([
     item('MockExam', 8, 8),
     item('MobileExam', 16, 16),
-    item('MobileExercises', 6, 6, '已答 6 题'),
+    item('MobileExercises', 6, 6, '已答 300 题'),
     item('StudyTime', 7200, 7200)
   ])
   const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200, 2)

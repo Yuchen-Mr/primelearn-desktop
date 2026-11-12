@@ -1,4 +1,4 @@
-﻿import type { TaskBoard, TaskItem } from './types'
+import type { TaskBoard, TaskItem } from './types'
 
 /** 单轮考试执行配置；对应原型里的场次与间隔设置。 */
 export interface ExamRunConfig {
@@ -10,6 +10,10 @@ export interface ExamRunConfig {
   maxRepairAttempts: number
   mockPointsPerSession: number
   mobilePointsPerSession: number
+  /** 平台规则：手机练习每 50 题得 1 分。 */
+  exercisesQuestionsPerPoint: number
+  /** 平台规则：签到要求今日已答 ≥50 题。 */
+  checkinRequiredQuestions: number
   /** 已废弃：题数不再作为开考目标；保留 0 以免旧配置影响。 */
   requiredQuestions: number
   requiredStudySeconds: number
@@ -31,6 +35,8 @@ export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
   maxRepairAttempts: 2,
   mockPointsPerSession: 4,
   mobilePointsPerSession: 8,
+  exercisesQuestionsPerPoint: 50,
+  checkinRequiredQuestions: 50,
   requiredQuestions: 0,
   requiredStudySeconds: 7200,
   questionsPerSession: 100,
@@ -54,6 +60,8 @@ export interface ExamRoundPlan {
   mobileGap: number
   /** 手机练习缺口（分）。1 分/题，上限 6 分，靠手机考试答题累计。 */
   exercisesGap: number
+  /** 手机练习还差多少题（目标 = 上限分 × 50 题/分）。 */
+  exercisesQuestionGap: number
   questionGap: number
   studyGap: number
   requiredSessions: number
@@ -105,11 +113,20 @@ export function planExamRound(
 
   const mockGap = mock ? Math.max(0, mock.maxAccumulate - mock.curAccumulate) : 0
   const mobileGap = mobile ? Math.max(0, mobile.maxAccumulate - mobile.curAccumulate) : 0
-  // 手机练习按「任务板上限」做缺口（平台 1 分/题，默认 6 分），由手机考试答题累计。
+  const answered = answeredQuestionCount(exercises?.state ?? '')
+  // 手机练习：任务板上限是「分」（默认 6 分），平台 50 题 = 1 分。
   const exercisesGap = exercises
     ? Math.max(0, exercises.maxAccumulate - exercises.curAccumulate)
     : 0
-  const answered = answeredQuestionCount(exercises?.state ?? '')
+  const exercisesTargetQuestions = exercises
+    ? exercises.maxAccumulate * config.exercisesQuestionsPerPoint
+    : 0
+  const exercisesQuestionGap = Math.max(0, exercisesTargetQuestions - answered)
+  const perSessionQuestions = Math.max(1, questionCountHint ?? config.questionsPerSession)
+  const signinSessions =
+    answered < config.checkinRequiredQuestions
+      ? ceilDiv(config.checkinRequiredQuestions - answered, perSessionQuestions)
+      : 0
   const questionGap = Math.max(0, config.requiredQuestions - answered)
   const studyGap =
     study && study.curAccumulate < study.maxAccumulate
@@ -118,17 +135,15 @@ export function planExamRound(
 
   const mockNeeded = Math.min(2, ceilDiv(mockGap, config.mockPointsPerSession))
   const mobileNeeded = Math.min(2, ceilDiv(mobileGap, config.mobilePointsPerSession))
-  const exerciseSessions = exercisesGap > 0 ? 1 : 0
-  const pointSessions = mockNeeded + mobileNeeded
+  // 题数驱动的手机场次：手机练习 300 题 / 签到 50 题
+  const exerciseSessions = ceilDiv(exercisesQuestionGap, perSessionQuestions)
+  // 手机考试场次同时服务「手机积分」与「已答题数」，取最大值而不是相加。
+  const mobileSessions = Math.max(mobileNeeded, exerciseSessions, signinSessions)
+  const pointSessions = mockNeeded + mobileSessions
 
-  const perSessionQuestions = Math.max(1, questionCountHint ?? config.questionsPerSession)
   const questionSessions = ceilDiv(questionGap, perSessionQuestions)
   const timeSessions = studyGap > 0 ? ceilDiv(studyGap, config.maxHoldSeconds) : 0
-  const requiredSessions = Math.max(
-    pointSessions + exerciseSessions,
-    questionSessions,
-    timeSessions
-  )
+  const requiredSessions = Math.max(pointSessions, questionSessions, timeSessions)
   const total = Math.min(
     config.maxSessions,
     Math.max(requiredSessions, Math.max(0, forcedSessions))
@@ -142,11 +157,7 @@ export function planExamRound(
   for (let index = 0; index < mockNeeded; index += 1) {
     types.push(1)
   }
-  for (let index = 0; index < mobileNeeded; index += 1) {
-    types.push(2)
-  }
-  // 手机练习缺口：补一场手机考试（一场题量远大于 6 分上限）
-  for (let index = 0; index < exerciseSessions; index += 1) {
+  for (let index = 0; index < mobileSessions; index += 1) {
     types.push(2)
   }
 
@@ -199,6 +210,7 @@ export function planExamRound(
     mockGap,
     mobileGap,
     exercisesGap,
+    exercisesQuestionGap,
     questionGap,
     studyGap,
     requiredSessions,

@@ -432,7 +432,7 @@ function printRoundPlan(plan: ReturnType<typeof planExamRound>, studyBufferSecon
   }
 
   console.log(
-    `\n单轮计划：${plan.sessions.length} 场，每场挂机 ${plan.holdSeconds} 秒，缺口（模拟 ${plan.mockGap} / 手机 ${plan.mobileGap} / 时长 ${plan.studyGap} 秒，另加 ${studyBufferSeconds} 秒缓冲）`
+    `\n单轮计划：${plan.sessions.length} 场，每场挂机 ${plan.holdSeconds} 秒，缺口（模拟 ${plan.mockGap} 分 / 手机 ${plan.mobileGap} 分 / 手机练习 ${plan.exercisesQuestionGap} 题 / 时长 ${plan.studyGap} 秒，另加 ${studyBufferSeconds} 秒缓冲）`
   )
   for (const session of plan.sessions) {
     console.log(`- ${session.label}：type=${session.type} style=${session.style}`)
