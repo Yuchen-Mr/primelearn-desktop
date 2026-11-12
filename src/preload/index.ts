@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import {
   ACCOUNT_CHANNELS,
+  LICENSE_CHANNELS,
   LOGS_CHANNELS,
   RUNTIME_CHANNEL,
   SCHEDULER_CHANNELS,
@@ -12,6 +13,7 @@ import {
   type AddAccountInput,
   type BankCatalogDto,
   type DailyLogDto,
+  type LicenseStatusInfoDto,
   type ExamBankDto,
   type ExamSettingsDto,
   type ExamStyleDto,
@@ -87,12 +89,18 @@ const logs = {
   list: (): Promise<IpcResult<DailyLogDto[]>> => ipcRenderer.invoke(LOGS_CHANNELS.list)
 }
 
+const license = {
+  status: (): Promise<IpcResult<LicenseStatusInfoDto>> =>
+    ipcRenderer.invoke(LICENSE_CHANNELS.status)
+}
+
 // Custom APIs for renderer
 const api = {
   accounts,
   settings,
   scheduler,
   logs,
+  license,
   /** 订阅无人值守调度事件；返回取消订阅函数。 */
   onDailyEvent: (callback: (entry: DailyLogDto) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, entry: DailyLogDto): void => {

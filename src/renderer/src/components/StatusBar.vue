@@ -1,17 +1,44 @@
 <script setup lang="ts">
-import type { SchedulerStatusDto } from '../../../shared/ipc'
+import type { LicenseStatusInfoDto, SchedulerStatusDto } from '../../../shared/ipc'
 
 defineProps<{
   accountCount: number
   enabledCount: number
   message: string
   schedulerState: SchedulerStatusDto
+  licenseState: LicenseStatusInfoDto | null
 }>()
 
 const emit = defineEmits<{
   openSettings: []
   toggleRun: []
 }>()
+
+/** 授权通道名称。 */
+function channelLabel(state: LicenseStatusInfoDto | null): string {
+  if (!state) {
+    return '未检测'
+  }
+  return state.channel === 'db' ? '数据库直连' : 'Edge 函数'
+}
+
+/** 通道连通状态：绿=最近一次校验通过，红=失败，灰=未校验。 */
+function channelClass(state: LicenseStatusInfoDto | null): string {
+  if (!state || state.ok === null) {
+    return 'idle'
+  }
+  return state.ok ? 'ok' : 'bad'
+}
+
+function channelTitle(state: LicenseStatusInfoDto | null): string {
+  if (!state) {
+    return '尚未进行授权校验'
+  }
+  const time = state.checkedAt
+    ? new Date(state.checkedAt).toLocaleTimeString('zh-CN', { hour12: false })
+    : '未校验'
+  return `${state.message || '未校验'}（${time}）`
+}
 </script>
 
 <template>
@@ -19,6 +46,9 @@ const emit = defineEmits<{
     <span class="item"
       >本地账号 <b>{{ accountCount }}</b> · 启用 <b>{{ enabledCount }}</b></span
     >
+    <span class="item lic" :class="channelClass(licenseState)" :title="channelTitle(licenseState)">
+      <span class="lic-dot"></span>授权 <b>{{ channelLabel(licenseState) }}</b>
+    </span>
     <span class="right">
       <span class="msg">{{ message }}</span>
       <button

@@ -4,6 +4,7 @@ import type {
   AccountRuntimeDto,
   DailyLogDto,
   IpcResult,
+  LicenseApi,
   SchedulerApi,
   SchedulerStatusDto,
   SettingsApi
@@ -19,6 +20,7 @@ declare global {
       logs: {
         list: () => Promise<IpcResult<DailyLogDto[]>>
       }
+      license: LicenseApi
       onDailyEvent: (callback: (entry: DailyLogDto) => void) => () => void
       onRuntimeEvent: (callback: (state: AccountRuntimeDto) => void) => () => void
       onSchedulerState: (callback: (status: SchedulerStatusDto) => void) => () => void

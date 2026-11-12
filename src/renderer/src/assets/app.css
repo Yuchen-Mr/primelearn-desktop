@@ -1280,3 +1280,31 @@
   border-color: #7dd3fc;
   color: #075985;
 }
+
+/* 状态栏：授权通道指示 */
+.statusbar .lic {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.statusbar .lic .lic-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cbd5e1;
+}
+
+.statusbar .lic.ok .lic-dot {
+  background: #16a34a;
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.15);
+}
+
+.statusbar .lic.bad .lic-dot {
+  background: #dc2626;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.15);
+}
+
+.statusbar .lic.bad b {
+  color: #b91c1c;
+}

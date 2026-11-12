@@ -340,6 +340,24 @@ export const ACCOUNT_CHANNELS = {
   license: 'accounts:license'
 } as const
 
+/** 授权服务状态；显示在底部状态栏。 */
+export interface LicenseStatusInfoDto {
+  /** 校验通道：数据库直连 / Edge Function。 */
+  channel: 'db' | 'http'
+  /** 最近一次校验是否通过；从未校验过为 null。 */
+  ok: boolean | null
+  message: string
+  checkedAt: number | null
+}
+
+export interface LicenseApi {
+  status(): Promise<IpcResult<LicenseStatusInfoDto>>
+}
+
+export const LICENSE_CHANNELS = {
+  status: 'license:status'
+} as const
+
 /** 主进程推送的单账号运行状态事件。 */
 export const RUNTIME_CHANNEL = 'daily:runtime'
 

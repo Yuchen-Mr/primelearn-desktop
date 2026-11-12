@@ -6,6 +6,7 @@ import type {
   AccountRuntimeDto,
   DailyLogDto,
   ExamSettingsDto,
+  LicenseStatusInfoDto,
   RuntimeStepDto,
   SchedulerStatusDto
 } from '../../shared/ipc'
@@ -47,6 +48,7 @@ const showAdd = ref(false)
 const showSettings = ref(false)
 const saving = ref(false)
 const schedulerState = ref<SchedulerStatusDto>({ available: false, running: false, paused: true })
+const licenseState = ref<LicenseStatusInfoDto | null>(null)
 const contextMenu = reactive({
   visible: false,
   x: 0,
@@ -499,6 +501,14 @@ async function refreshScheduler(): Promise<void> {
   if (result.ok) {
     schedulerState.value = result.data
   }
+  await refreshLicense()
+}
+
+async function refreshLicense(): Promise<void> {
+  const result = await window.api.license.status()
+  if (result.ok) {
+    licenseState.value = result.data
+  }
 }
 
 async function toggleRun(): Promise<void> {
@@ -766,6 +776,7 @@ onBeforeUnmount(() => {
       :enabled-count="enabledCount"
       :message="message"
       :scheduler-state="schedulerState"
+      :license-state="licenseState"
       @open-settings="openSettings"
       @toggle-run="toggleRun"
     />

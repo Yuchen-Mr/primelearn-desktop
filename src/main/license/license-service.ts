@@ -1,4 +1,4 @@
-﻿import type { AccountStore } from '../storage/account-store'
+import type { AccountStore } from '../storage/account-store'
 import type { LicenseCacheLike } from './license-cache'
 import { isLicenseAllowed, type LicenseChecker, type LicenseVerdict } from './license-client'
 import { describeLicenseStatus, type LicenseStatus } from './license-signature'
@@ -15,41 +15,70 @@ function missingAccount(): LicenseVerdict {
 }
 
 /**
- * 授权服务：把账号库与 LicenseClient 串起来。
+ * 授权服务：把账号库与校验器串起来。
  *
  * 缓存以平台 userId 为键，避免删除重加账号后缓存错位。
  */
 export class LicenseService {
+  private lastOk: boolean | null = null
+  private lastMessage = ''
+  private lastCheckedAt: number | null = null
+
   constructor(
     private readonly client: LicenseChecker,
     private readonly accounts: AccountStore,
-    private readonly cache: LicenseCacheLike
+    private readonly cache: LicenseCacheLike,
+    private readonly channel: 'db' | 'http' = 'http'
   ) {}
+
+  /** 供状态栏展示的通道与最近结果。 */
+  statusInfo(): {
+    channel: 'db' | 'http'
+    ok: boolean | null
+    message: string
+    checkedAt: number | null
+  } {
+    return {
+      channel: this.channel,
+      ok: this.lastOk,
+      message: this.lastMessage,
+      checkedAt: this.lastCheckedAt
+    }
+  }
+
+  private remember(verdict: LicenseVerdict): LicenseVerdict {
+    this.lastOk = verdict.status === 'active'
+    this.lastMessage = verdict.message
+    this.lastCheckedAt = verdict.verifiedAt
+    return verdict
+  }
 
   /** 校验单个账号；账号不存在时返回 unknown。 */
   async check(accountId: string): Promise<LicenseVerdict> {
     const account = this.accounts.list().find((item) => item.id === accountId)
     if (!account) {
-      return missingAccount()
+      return this.remember(missingAccount())
     }
 
     const credentials = this.accounts.credentials(accountId)
     if (!credentials || !account.userId) {
-      return {
+      return this.remember({
         status: 'unknown',
         expiresAt: null,
         verifiedAt: Date.now(),
         offline: false,
         message: '账号尚未登录过平台，无法校验授权'
-      }
+      })
     }
 
-    return this.client.check({
-      cacheKey: account.userId,
-      idCard: credentials.idCard,
-      userId: account.userId,
-      userName: account.name
-    })
+    return this.remember(
+      await this.client.check({
+        cacheKey: account.userId,
+        idCard: credentials.idCard,
+        userId: account.userId,
+        userName: account.name
+      })
+    )
   }
 
   /** 添加账号前的预校验：此时还没有账号记录，用登录探测结果代替。 */
@@ -58,12 +87,14 @@ export class LicenseService {
     userId: string
     userName: string
   }): Promise<LicenseVerdict> {
-    return this.client.check({
-      cacheKey: input.userId,
-      idCard: input.idCard,
-      userId: input.userId,
-      userName: input.userName
-    })
+    return this.remember(
+      await this.client.check({
+        cacheKey: input.userId,
+        idCard: input.idCard,
+        userId: input.userId,
+        userName: input.userName
+      })
+    )
   }
 
   /** 校验全部启用账号，返回 accountId → 结论。 */

@@ -1,4 +1,4 @@
-import {
+﻿import {
   app,
   shell,
   BrowserWindow,
@@ -27,6 +27,7 @@ import { readLicenseDbConfig } from './license/license-db-config'
 import { createPgChecker } from './license/license-db'
 import { DEFAULT_LICENSE_ENDPOINT, LICENSE_PUBLIC_KEY_BASE64 } from './license/license-config'
 import { LicenseService, isLicenseAllowed } from './license/license-service'
+import { registerLicenseIpc } from './ipc/license'
 import { registerLogsIpc } from './ipc/logs'
 import { registerSettingsIpc, type BankReader, type ReadingReader } from './ipc/settings'
 import { ensureExamBank } from './platform/bank-switch'
@@ -725,7 +726,12 @@ app.whenReady().then(() => {
         // 必须用 Electron 的网络栈：才能享受 HTTP/3 引导与系统代理
         fetchImpl: (input, init) => net.fetch(input as string, init)
       })
-  const license = new LicenseService(licenseChecker, accounts, licenseCache)
+  const license = new LicenseService(
+    licenseChecker,
+    accounts,
+    licenseCache,
+    licenseDb ? 'db' : 'http'
+  )
   console.log(`[授权] 校验通道：${licenseDb ? '数据库直连' : 'Edge Function（HTTP）'}`)
   // 请求/响应报文脱敏留档（单独目录，保留 7 天）
   const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
@@ -733,6 +739,7 @@ app.whenReady().then(() => {
   setHttpArchiveSink((entry) => httpArchive.append(entry))
   registerAccountIpc(accounts, getBaseUrl, dataDir, runtime, license)
   registerLogsIpc(logStore)
+  registerLicenseIpc(license)
 
   /** 用第一个启用账号建一个已登录客户端；设置页读取题库/试卷共用。 */
   const loginFirstAccount = async (): Promise<{
