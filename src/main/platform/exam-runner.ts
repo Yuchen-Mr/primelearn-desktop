@@ -1,10 +1,9 @@
-import type { PlatformClient } from './client'
+﻿import type { PlatformClient } from './client'
 import {
   answeredQuestionCount,
   DEFAULT_EXAM_RUN_CONFIG,
   examProgressScore,
   isExamComplete,
-  isTaskComplete,
   planExamRound,
   type ExamRoundPlan,
   type ExamRunConfig,
@@ -710,17 +709,12 @@ export class ExamRunner {
       await waitUntil((session.settledAt ?? Date.now()) + this.options.reviewGapSeconds * 1000)
       let verification = await this.verify(session)
 
+      // 明细里没这笔就补交；补到到账为止，maxRepairAttempts 只作防失控的安全上限。
       while (
         verification.ledgerAvailable &&
         verification.points === 0 &&
         session.repaired < this.options.maxRepairAttempts
       ) {
-        if (await this.isPointTaskComplete(session.type)) {
-          this.onProgress?.(`【考试】${session.label} 对应任务已满分，跳过补交`)
-          session.saturated = true
-          break
-        }
-
         session.repaired += 1
         await waitUntil(active.lastSubmitAt + this.options.submitGapSeconds * 1000)
         this.onProgress?.(`【考试】${session.label} 积分未到账，第 ${session.repaired} 次补交`)
@@ -749,13 +743,11 @@ export class ExamRunner {
       session.achievement = verification.achievement
       session.points = verification.points
       session.ledgerAvailable = verification.ledgerAvailable
-      session.message = session.saturated
-        ? '对应任务已满，未计入积分'
-        : verification.ledgerAvailable
-          ? verification.points > 0
-            ? `已到账 ${verification.points} 分`
-            : '流水未到账'
-          : '积分流水不可用，未核验'
+      session.message = verification.ledgerAvailable
+        ? verification.points > 0
+          ? `已到账 ${verification.points} 分`
+          : `补交 ${session.repaired} 次仍未到账（疑似漏记）`
+        : '积分流水不可用，未核验'
       session.stage = 'verified'
       session.verifiedAt = Date.now()
       active.reviewFinishedAt = session.verifiedAt
@@ -884,21 +876,11 @@ export class ExamRunner {
     }
   }
 
-  /** 该场次对应的积分任务是否已满；已满时补交不会再产生积分。 */
-  private async isPointTaskComplete(type: 1 | 2): Promise<boolean> {
-    try {
-      const board = await this.client.getTaskBoard()
-      return isTaskComplete(board, type === 2 ? 'MobileExam' : 'MockExam')
-    } catch {
-      return false
-    }
-  }
-
   private async verify(session: PersistedExamSession): Promise<VerificationResult> {
     let ledgerAvailable = true
     let records: AccumulateRecord[] = []
     try {
-      records = await this.client.getRecentAccumulate(20, 1)
+      records = await this.client.getRecentAccumulate(100, 1)
     } catch {
       ledgerAvailable = false
     }

@@ -27,7 +27,7 @@ const settingsForm = reactive<ExamSettingsDto>({
   submitGapMinutes: 2,
   reviewGapMinutes: 2,
   maxRounds: 6,
-  maxRepairAttempts: 2,
+  maxRepairAttempts: 5,
   requiredStudyMinutes: 120,
   stopWhenNoProgress: true,
   bankId: '',
@@ -962,7 +962,7 @@ async function saveSettings(): Promise<void> {
                   <div class="hintline">连续两轮无增长即停</div>
                 </div>
                 <div class="field">
-                  <label>未到账补交次数</label>
+                  <label>未到账补交上限</label>
                   <input
                     v-model.number="settingsForm.maxRepairAttempts"
                     class="input"
@@ -970,7 +970,7 @@ async function saveSettings(): Promise<void> {
                     min="0"
                     max="5"
                   />
-                  <div class="hintline">补交后再查流水</div>
+                  <div class="hintline">补交后查明细，到账即停；此项只是防失控上限</div>
                 </div>
               </div>
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+﻿import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ExamSettingsDto } from '../../shared/ipc'
 
@@ -13,7 +13,7 @@ export const DEFAULT_EXAM_SETTINGS: ExamSettingsDto = {
   submitGapMinutes: 2,
   reviewGapMinutes: 2,
   maxRounds: 6,
-  maxRepairAttempts: 2,
+  maxRepairAttempts: 5,
   requiredStudyMinutes: 120,
   stopWhenNoProgress: true,
   bankId: '',

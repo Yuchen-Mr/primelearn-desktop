@@ -1,4 +1,4 @@
-import type { TaskBoard, TaskItem } from './types'
+﻿import type { TaskBoard, TaskItem } from './types'
 
 /** 单轮考试执行配置；对应原型里的场次与间隔设置。 */
 export interface ExamRunConfig {
@@ -32,7 +32,7 @@ export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
   submitGapSeconds: 120,
   reviewGapSeconds: 120,
   maxRounds: 6,
-  maxRepairAttempts: 2,
+  maxRepairAttempts: 5,
   mockPointsPerSession: 4,
   mobilePointsPerSession: 8,
   exercisesQuestionsPerPoint: 50,
