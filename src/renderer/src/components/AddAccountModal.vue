@@ -67,7 +67,6 @@ function focusField(id: string): void {
       <header class="modal-head">
         <div>
           <h2 id="add-title">添加账号</h2>
-          <p class="modal-sub">先校验授权，再探测平台登录；任一步失败都不会保存</p>
         </div>
         <button class="close" type="button" aria-label="关闭" @click="emit('close')">✕</button>
       </header>
@@ -171,7 +170,7 @@ function focusField(id: string): void {
 
         <p v-if="props.error" class="submit-error">{{ props.error }}</p>
 
-        <p class="hint">姓名、题库、今日积分由平台返回，不手工填写。</p>
+        <p class="hint">提交后先校验授权，再探测平台登录；任一步失败都不会保存账号。</p>
       </div>
 
       <footer class="modal-foot">
