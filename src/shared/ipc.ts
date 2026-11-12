@@ -1,4 +1,4 @@
-/** 主进程与渲染层之间的通用 IPC 返回结构。 */
+﻿/** 主进程与渲染层之间的通用 IPC 返回结构。 */
 export interface IpcSuccess<T> {
   ok: true
   data: T
@@ -133,8 +133,6 @@ export interface AccountRuntimeDto {
 export interface ExamSettingsDto {
   /** 平台地址，形如 http://host:port；为空时回退环境变量。 */
   baseUrl: string
-  /** 单轮最多并行场次。 */
-  maxSessions: 2 | 4 | 8
   createGapMinutes: number
   submitGapMinutes: number
   reviewGapMinutes: number

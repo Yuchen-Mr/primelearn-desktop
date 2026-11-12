@@ -541,7 +541,6 @@ function createDailyScheduler(
                   join(dataDir, 'exam-runs', `${storeFileKey(accountKey)}.json`)
                 ),
                 examOptions: {
-                  maxSessions: examSettings.maxSessions,
                   createGapSeconds: examSettings.createGapMinutes * 60,
                   submitGapSeconds: examSettings.submitGapMinutes * 60,
                   reviewGapSeconds: examSettings.reviewGapMinutes * 60,

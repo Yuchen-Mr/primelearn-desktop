@@ -22,7 +22,6 @@ const emit = defineEmits<{
 
 const settingsForm = reactive<ExamSettingsDto>({
   baseUrl: 'http://61.150.84.25:100',
-  maxSessions: 8,
   createGapMinutes: 2,
   submitGapMinutes: 2,
   reviewGapMinutes: 2,
@@ -87,11 +86,6 @@ function requestClose(): void {
 /** 是否存在启用账号；没有则题库/阅读预设不可配置。 */
 const hasEnabledAccount = ref(false)
 
-const sessionOptions = [
-  { value: 2 as const, title: '2 场', desc: '每场约 60 分钟' },
-  { value: 4 as const, title: '4 场', desc: '每场约 30 分钟' },
-  { value: 8 as const, title: '8 场 · 推荐', desc: '每场约 15 分钟' }
-]
 const gapOptions = [1, 2, 3, 4, 5, 10, 15, 20, 30]
 
 const studyTargetText = computed(() => {
@@ -903,20 +897,8 @@ async function saveSettings(): Promise<void> {
                 同账号可并行开多场（已实测：2 场同时进行，逐场交卷、逐场结算不受影响）。
               </div>
 
-              <div class="field pane-field">
-                <label>单轮最多开几场（场次越多，每场挂得越短）</label>
-                <div class="seg">
-                  <label v-for="option in sessionOptions" :key="option.value">
-                    <input
-                      v-model.number="settingsForm.maxSessions"
-                      type="radio"
-                      name="maxSessions"
-                      :value="option.value"
-                    />
-                    <span class="seg-t">{{ option.title }}</span>
-                    <span class="seg-s">{{ option.desc }}</span>
-                  </label>
-                </div>
+              <div class="hintline">
+                场次自动按缺口计算（单轮最多 8 场）：积分缺口优先，题数/时长缺口按手机与模拟交替补。
               </div>
 
               <div class="grid-3">
@@ -1000,7 +982,7 @@ async function saveSettings(): Promise<void> {
               <div class="summary">
                 <div class="sum-row">
                   <span>场次构成</span>
-                  <b>按缺口动态排 · 最多 {{ settingsForm.maxSessions }} 场</b>
+                  <b>按缺口自动排 · 单轮最多 8 场</b>
                   <span class="muted">先补积分，再补时长</span>
                 </div>
                 <div class="sum-row">

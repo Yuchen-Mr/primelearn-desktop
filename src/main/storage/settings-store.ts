@@ -8,7 +8,6 @@ export const DEFAULT_BASE_URL = 'http://61.150.84.25:100'
 /** 默认运行计划，与 ExamRunConfig 的默认值保持一致。 */
 export const DEFAULT_EXAM_SETTINGS: ExamSettingsDto = {
   baseUrl: DEFAULT_BASE_URL,
-  maxSessions: 8,
   createGapMinutes: 2,
   submitGapMinutes: 2,
   reviewGapMinutes: 2,
@@ -64,7 +63,6 @@ export function normalizeExamSettings(
   input: Partial<ExamSettingsDto> | undefined
 ): ExamSettingsDto {
   const source = input ?? {}
-  const sessions = source.maxSessions
 
   return {
     // 旧配置里没有该字段时用默认地址，避免升级后突然不可用
@@ -72,7 +70,6 @@ export function normalizeExamSettings(
       source.baseUrl === undefined
         ? DEFAULT_BASE_URL
         : normalizeBaseUrl(source.baseUrl) || DEFAULT_BASE_URL,
-    maxSessions: sessions === 2 || sessions === 4 ? sessions : 8,
     createGapMinutes: clamp(source.createGapMinutes, 1, 30, DEFAULT_EXAM_SETTINGS.createGapMinutes),
     submitGapMinutes: clamp(source.submitGapMinutes, 1, 30, DEFAULT_EXAM_SETTINGS.submitGapMinutes),
     reviewGapMinutes: clamp(source.reviewGapMinutes, 1, 30, DEFAULT_EXAM_SETTINGS.reviewGapMinutes),
