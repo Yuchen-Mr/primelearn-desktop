@@ -1,4 +1,4 @@
-import type { TaskBoard, TaskItem } from './types'
+﻿import type { TaskBoard, TaskItem } from './types'
 
 /** 单轮考试执行配置；对应原型里的场次与间隔设置。 */
 export interface ExamRunConfig {
@@ -52,6 +52,8 @@ export interface ExamRoundPlan {
   holdSeconds: number
   mockGap: number
   mobileGap: number
+  /** 手机练习缺口（分）。1 分/题，上限 6 分，靠手机考试答题累计。 */
+  exercisesGap: number
   questionGap: number
   studyGap: number
   requiredSessions: number
@@ -103,6 +105,10 @@ export function planExamRound(
 
   const mockGap = mock ? Math.max(0, mock.maxAccumulate - mock.curAccumulate) : 0
   const mobileGap = mobile ? Math.max(0, mobile.maxAccumulate - mobile.curAccumulate) : 0
+  // 手机练习按「任务板上限」做缺口（平台 1 分/题，默认 6 分），由手机考试答题累计。
+  const exercisesGap = exercises
+    ? Math.max(0, exercises.maxAccumulate - exercises.curAccumulate)
+    : 0
   const answered = answeredQuestionCount(exercises?.state ?? '')
   const questionGap = Math.max(0, config.requiredQuestions - answered)
   const studyGap =
@@ -112,12 +118,17 @@ export function planExamRound(
 
   const mockNeeded = Math.min(2, ceilDiv(mockGap, config.mockPointsPerSession))
   const mobileNeeded = Math.min(2, ceilDiv(mobileGap, config.mobilePointsPerSession))
+  const exerciseSessions = exercisesGap > 0 ? 1 : 0
   const pointSessions = mockNeeded + mobileNeeded
 
   const perSessionQuestions = Math.max(1, questionCountHint ?? config.questionsPerSession)
   const questionSessions = ceilDiv(questionGap, perSessionQuestions)
   const timeSessions = studyGap > 0 ? ceilDiv(studyGap, config.maxHoldSeconds) : 0
-  const requiredSessions = Math.max(pointSessions, questionSessions, timeSessions)
+  const requiredSessions = Math.max(
+    pointSessions + exerciseSessions,
+    questionSessions,
+    timeSessions
+  )
   const total = Math.min(
     config.maxSessions,
     Math.max(requiredSessions, Math.max(0, forcedSessions))
@@ -132,6 +143,10 @@ export function planExamRound(
     types.push(1)
   }
   for (let index = 0; index < mobileNeeded; index += 1) {
+    types.push(2)
+  }
+  // 手机练习缺口：补一场手机考试（一场题量远大于 6 分上限）
+  for (let index = 0; index < exerciseSessions; index += 1) {
     types.push(2)
   }
 
@@ -183,6 +198,7 @@ export function planExamRound(
     holdSeconds,
     mockGap,
     mobileGap,
+    exercisesGap,
     questionGap,
     studyGap,
     requiredSessions,

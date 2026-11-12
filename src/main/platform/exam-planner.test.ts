@@ -76,7 +76,7 @@ test('planExamRound 按积分/时长缺口规划 4 场', () => {
   const b = board([
     item('MockExam', 0, 8),
     item('MobileExam', 0, 16),
-    item('MobileExercises', 0, 300, '已答 0 题'),
+    item('MobileExercises', 6, 6, '已答 6 题'),
     item('StudyTime', 0, 7200)
   ])
   const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 0)
@@ -87,6 +87,7 @@ test('planExamRound 按积分/时长缺口规划 4 场', () => {
   )
   assert.equal(plan.mockGap, 8)
   assert.equal(plan.mobileGap, 16)
+  assert.equal(plan.exercisesGap, 0)
   assert.equal(plan.questionGap, 0)
   assert.equal(plan.studyGap, 7200)
   assert.equal(plan.requiredSessions, 4)
@@ -98,17 +99,31 @@ test('planExamRound 全部完成时返回 null', () => {
   const b = board([
     item('MockExam', 8, 8),
     item('MobileExam', 16, 16),
-    item('MobileExercises', 300, 300, '已答 300 题'),
+    item('MobileExercises', 6, 6, '已答 6 题'),
     item('StudyTime', 7200, 7200)
   ])
   assert.equal(planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200), null)
+})
+
+test('planExamRound 积分满但手机练习未满时补一场手机考试', () => {
+  const b = board([
+    item('MockExam', 8, 8),
+    item('MobileExam', 16, 16),
+    item('MobileExercises', 3, 6, '已答 3 题'),
+    item('StudyTime', 7200, 7200)
+  ])
+  const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200)
+  assert.ok(plan)
+  assert.equal(plan.exercisesGap, 3)
+  assert.equal(plan.sessions.length, 1)
+  assert.equal(plan.sessions[0].type, 2)
 })
 
 test('planExamRound 支持强制场次（联调）', () => {
   const b = board([
     item('MockExam', 8, 8),
     item('MobileExam', 16, 16),
-    item('MobileExercises', 300, 300, '已答 300 题'),
+    item('MobileExercises', 6, 6, '已答 6 题'),
     item('StudyTime', 7200, 7200)
   ])
   const plan = planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200, 2)
