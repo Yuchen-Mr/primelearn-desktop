@@ -1,5 +1,6 @@
-import './assets/main.css'
+﻿import './assets/main.css'
 import './assets/app.css'
+import './assets/theme.css'
 
 import { createApp } from 'vue'
 import App from './App.vue'

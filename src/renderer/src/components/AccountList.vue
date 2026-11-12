@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { AccountDto } from '../../../shared/ipc'
 import type { AccountRow, BoardSummary, PlanRow, TaskColumn } from '../view-types'
 
-defineProps<{
+const props = defineProps<{
   rows: AccountRow[]
   selectedId: string
   planRows: PlanRow[]
@@ -40,129 +41,86 @@ function licenseTag(account: AccountDto): { text: string; cls: string } | null {
   }
 }
 
-function planPill(status: PlanRow['status']): string {
-  if (status === 'active') {
-    return 'run'
-  }
-
-  return status === 'waiting' ? 'warn' : 'idle'
+function initial(row: AccountRow): string {
+  const name = row.account.name?.trim()
+  return name ? name.slice(0, 1) : '—'
 }
 
-function planLabel(status: PlanRow['status']): string {
-  if (status === 'active') {
-    return '进行中'
+/** 任务完成度：value 形如 "4/4"，相等即完成。 */
+function progressOf(row: AccountRow): { done: number; total: number; percent: number } {
+  let done = 0
+  for (const cell of row.tasks) {
+    const match = /^(\d+)\s*\/\s*(\d+)$/.exec(cell.value.trim())
+    if (match && Number(match[1]) >= Number(match[2])) {
+      done += 1
+    }
   }
-  if (status === 'waiting') {
-    return '等待'
-  }
-
-  return status === 'blocked' ? '阻塞' : '待执行'
+  const total = row.tasks.length || 0
+  return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100) }
 }
+
+/** 账号状态样式统一映射到 status.* 系列。 */
+function statusClass(cls: string): string {
+  if (cls === 'done' || cls === 'ok') return 'ok'
+  if (cls === 'run' || cls === 'warn') return 'warn'
+  if (cls === 'error' || cls === 'bad') return 'bad'
+  return 'idle'
+}
+
+const total = computed(() => props.rows.length)
 </script>
 
 <template>
-  <section class="accounts" :class="{ 'is-empty': rows.length === 0 }">
-    <div v-if="rows.length" class="acct-head-row">
-      <div class="c-name">账号</div>
-      <div class="c-id">身份证</div>
-      <div class="c-status">状态</div>
-      <div class="metrics">
-        <div v-for="column in taskColumns" :key="column.criterion" class="metric">
-          {{ column.label }}
-        </div>
-      </div>
-      <div class="score">今日积分</div>
+  <section class="panel" aria-label="账号列表">
+    <div class="panel-head">
+      <span class="panel-title">账号</span>
+      <span class="count-chip">{{ total }} 个</span>
     </div>
 
-    <div class="acct-list" role="grid" aria-label="账号列表" tabindex="-1">
-      <div
+    <div class="acct-list">
+      <button
         v-for="row in rows"
         :key="row.account.id"
         class="acct-row"
-        role="row"
-        tabindex="0"
+        type="button"
         :aria-selected="row.account.id === selectedId"
-        :class="{ active: row.account.id === selectedId, dead: !row.account.enabled }"
+        :class="{ 'is-dead': !row.account.enabled }"
         @click="emit('select', row.account.id)"
         @keydown.enter.prevent="emit('select', row.account.id)"
         @contextmenu.prevent.stop="emit('menu', $event, row.account)"
       >
-        <div class="c-name">
-          {{ row.account.name || '未登录' }}
-          <span
-            v-if="licenseTag(row.account)"
-            class="lic-tag"
-            :class="licenseTag(row.account)?.cls"
-            :title="row.account.license?.message || ''"
-          >
-            {{ licenseTag(row.account)?.text }}
+        <span class="avatar">{{ initial(row) }}</span>
+        <span class="acct-main">
+          <span class="acct-name">
+            {{ row.account.name || '未登录' }}
+            <span
+              v-if="licenseTag(row.account)"
+              class="lic-tag"
+              :class="licenseTag(row.account)?.cls"
+              :title="row.account.license?.message || ''"
+            >
+              {{ licenseTag(row.account)?.text }}
+            </span>
           </span>
-        </div>
-        <div class="c-id">{{ row.account.idCardMasked }}</div>
-        <span class="pill" :class="row.status.cls">
+          <span class="acct-meta">
+            已完成 {{ progressOf(row).done }} / {{ progressOf(row).total }} · 今日
+            {{ row.score }} 分
+          </span>
+          <span class="progress"><i :style="{ width: `${progressOf(row).percent}%` }"></i></span>
+        </span>
+        <span class="status" :class="statusClass(row.status.cls)">
           <span class="dot"></span>{{ row.status.text }}
         </span>
-        <div class="metrics">
-          <div v-for="(column, index) in taskColumns" :key="column.criterion" class="metric">
-            <span :class="row.tasks[index].cls" :title="row.tasks[index].title">
-              {{ row.tasks[index].value }}
-            </span>
-          </div>
-        </div>
-        <div class="score">
-          <div class="score-num">
-            <b>{{ row.score }}</b>
-          </div>
-        </div>
+      </button>
+
+      <div v-if="rows.length === 0" class="empty">
+        <h3>还没有账号</h3>
+        <p>添加账号后，程序会自动完成每日签到、学习与考试任务。</p>
       </div>
     </div>
 
     <button class="acct-add" type="button" @click.stop="emit('add')">
-      <span>＋</span>添加账号
+      <span aria-hidden="true">＋</span>添加账号
     </button>
-
-    <div v-if="rows.length" class="plan" aria-label="本轮待执行">
-      <div class="plan-head">
-        本轮待执行
-        <span>依赖顺序：视频学习 → 知识学习 → 考试 → 签到重试</span>
-      </div>
-      <div v-for="(row, index) in planRows" :key="row.key" class="plan-row">
-        <span class="idx">{{ index + 1 }}</span>
-        <span class="t">{{ row.text }}</span>
-        <span class="pill" :class="planPill(row.status)">{{ planLabel(row.status) }}</span>
-      </div>
-      <div v-if="planRows.length === 0" class="plan-row">
-        <span class="t">今日任务已全部完成，等待下一次调度</span>
-      </div>
-      <div v-if="planMore > 0" class="plan-row">
-        <span class="idx">+</span>
-        <span class="t">其余 {{ planMore }} 项待执行</span>
-      </div>
-    </div>
-
-    <div v-if="rows.length" class="board-sum" aria-label="对账汇总">
-      <div>
-        <span class="k">应得</span><b>{{ boardSummary.should || '—' }}</b>
-      </div>
-      <div>
-        <span class="k">已到账</span><b>{{ boardSummary.received }}</b>
-      </div>
-      <div>
-        <span class="k">缺口</span>
-        <b :class="{ warn: boardSummary.gap > 0 }">{{
-          boardSummary.should ? boardSummary.gap : '—'
-        }}</b>
-      </div>
-      <div>
-        <span class="k">有缺口</span><b>{{ boardSummary.gapAccounts }} 个账号</b>
-      </div>
-      <div class="right"><span class="k">下一轮</span><b>每 30 分钟扫描</b></div>
-    </div>
-
-    <div v-if="rows.length === 0" class="empty">
-      <h3>还没有账号</h3>
-      <p>添加账号后，程序会自动完成每日签到、学习与考试任务。</p>
-      <button class="btn primary" type="button" @click.stop="emit('add')">添加账号</button>
-    </div>
   </section>
 </template>

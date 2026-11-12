@@ -1,4 +1,4 @@
-﻿import {
+import {
   app,
   shell,
   BrowserWindow,
@@ -7,7 +7,8 @@
   Notification,
   Tray,
   net,
-  safeStorage
+  safeStorage,
+  screen
 } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'node:fs'
@@ -141,9 +142,14 @@ function loadDevEnv(): void {
 }
 
 function createWindow(): BrowserWindow {
+  // 按设计原型 1440×900 打开；屏幕装不下时缩到可用区域内
+  const workArea = screen.getPrimaryDisplay().workAreaSize
+  const width = Math.max(1180, Math.min(1440, workArea.width - 40))
+  const height = Math.max(620, Math.min(900, workArea.height - 40))
+
   const win = new BrowserWindow({
-    width: 1180,
-    height: 720,
+    width,
+    height,
     minWidth: 1180,
     minHeight: 620,
     show: false,

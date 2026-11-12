@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -43,6 +43,7 @@ const runtimes = ref<AccountRuntimeDto[]>([])
 const appSettings = ref<ExamSettingsDto | null>(null)
 const now = ref(Date.now())
 const selectedId = ref('')
+const showLogs = ref(false)
 const logs = ref<DailyLogDto[]>([])
 const message = ref('')
 const showAdd = ref(false)
@@ -69,6 +70,28 @@ const selected = computed(
   () => accounts.value.find((account) => account.id === selectedId.value) ?? null
 )
 const enabledCount = computed(() => accounts.value.filter((account) => account.enabled).length)
+
+/** 顶栏日期：用 Intl 生成，避免硬编码格式。 */
+const todayLabel = computed(() => {
+  const parts = new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    weekday: 'short'
+  }).formatToParts(new Date())
+  const get = (type: string): string => parts.find((part) => part.type === type)?.value ?? ''
+  return `${get('year')} 年 ${get('month')} 月 ${get('day')} 日 · ${get('weekday')}`
+})
+
+/** 今日已完成账号数。 */
+const completedCount = computed(
+  () => accountRows.value.filter((row) => row.status.cls === 'done').length
+)
+
+/** 选中账号的任务单元，供详情页 7 项任务使用。 */
+const selectedTasks = computed(
+  () => accountRows.value.find((row) => row.account.id === selectedId.value)?.tasks ?? []
+)
 const progressByAccount = computed(
   () => new Map(progress.value.map((item) => [item.accountId, item]))
 )
@@ -774,6 +797,34 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app" @contextmenu.prevent>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">P</span>PrimeLearn</div>
+      <div class="today">
+        <span class="today-date">{{ todayLabel }}</span>
+        <span class="today-summary">
+          今天 <b>{{ completedCount }}</b> / {{ accountRows.length }} 个账号已完成
+        </span>
+      </div>
+      <div class="topbar-right">
+        <button class="icon-btn" type="button" title="设置" aria-label="设置" @click="openSettings">
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="3"></circle>
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            ></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
     <main class="main">
       <AccountList
         :rows="accountRows"
@@ -786,10 +837,15 @@ onBeforeUnmount(() => {
         @menu="openMenu"
         @add="showAdd = true"
       />
-      <RunDetail :view="detailView" />
+      <RunDetail
+        :view="detailView"
+        :tasks="selectedTasks"
+        :columns="TASK_COLUMNS"
+        :logs="logs"
+        :board-summary="boardSummary"
+        @open-logs="showLogs = true"
+      />
     </main>
-
-    <RunLogs :logs="logs" />
 
     <StatusBar
       :account-count="accounts.length"
@@ -818,6 +874,20 @@ onBeforeUnmount(() => {
     </div>
 
     <AddAccountModal v-if="showAdd" :saving="saving" @close="showAdd = false" @submit="submitAdd" />
+
+    <div v-if="showLogs" class="overlay" @click.self="showLogs = false">
+      <div class="modal" style="width: min(920px, 92vw); height: min(640px, 80vh)">
+        <div class="modal-head">
+          <h2>运行日志</h2>
+          <button class="close" type="button" aria-label="关闭日志" @click="showLogs = false">
+            ✕
+          </button>
+        </div>
+        <div class="modal-body" style="padding: 0">
+          <RunLogs :logs="logs" />
+        </div>
+      </div>
+    </div>
 
     <SettingsModal
       :open="showSettings"
