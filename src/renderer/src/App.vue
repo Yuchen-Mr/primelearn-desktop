@@ -317,6 +317,21 @@ const boardSummary = computed<BoardSummary>(() => {
   return { should, received, gap: Math.max(0, should - received), gapAccounts }
 })
 
+/** 选中账号的对账数据（随账号切换）。 */
+const selectedBoard = computed<BoardSummary>(() => {
+  const items = selected.value ? progressByAccount.value.get(selected.value.id) : undefined
+  if (!items) {
+    return { should: 0, received: 0, gap: 0, gapAccounts: 0, pendingTasks: 0 }
+  }
+
+  const should = items.tasks.reduce((sum, item) => sum + item.max, 0)
+  const received = items.tasks.reduce((sum, item) => sum + Math.min(item.cur, item.max), 0)
+  const pendingTasks = items.tasks.filter((item) => item.cur < item.max).length
+  const gap = Math.max(0, should - received)
+
+  return { should, received, gap, gapAccounts: gap > 0 ? 1 : 0, pendingTasks }
+})
+
 function taskOf(accountId: string, criterion: string): AccountProgressDto['tasks'][number] | null {
   return (
     progressByAccount.value.get(accountId)?.tasks.find((task) => task.criterion === criterion) ??
@@ -803,7 +818,7 @@ onBeforeUnmount(() => {
         :view="detailView"
         :tasks="selectedTasks"
         :columns="TASK_COLUMNS"
-        :board-summary="boardSummary"
+        :board-summary="selectedBoard"
       />
     </main>
 

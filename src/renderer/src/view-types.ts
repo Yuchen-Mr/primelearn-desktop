@@ -1,4 +1,4 @@
-import type { AccountDto } from '../../shared/ipc'
+﻿import type { AccountDto } from '../../shared/ipc'
 
 /** 状态胶囊。 */
 export interface StatusPill {
@@ -37,6 +37,8 @@ export interface BoardSummary {
   received: number
   gap: number
   gapAccounts: number
+  /** 待补任务数（按账号口径时为该账号的任务缺口数）。 */
+  pendingTasks?: number
 }
 
 /** 列表任务列定义。 */

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed } from 'vue'
 import type { BoardSummary, DetailView, TaskCell, TaskColumn } from '../view-types'
 
@@ -66,8 +66,8 @@ function statusClass(cls: string): string {
           </div>
         </div>
         <div class="metric">
-          <div class="metric-k">有缺口账号</div>
-          <div class="metric-v">{{ boardSummary.gapAccounts }}</div>
+          <div class="metric-k">待补任务</div>
+          <div class="metric-v">{{ boardSummary.pendingTasks ?? 0 }}</div>
         </div>
       </div>
 
