@@ -1,4 +1,14 @@
-import { app, shell, BrowserWindow, ipcMain, Menu, Notification, Tray, safeStorage } from 'electron'
+﻿import {
+  app,
+  shell,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  Notification,
+  Tray,
+  net,
+  safeStorage
+} from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'node:fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -28,6 +38,17 @@ import { redactSensitive } from './logging/redact'
 import { HttpArchiveStore } from './logging/http-archive'
 import { setHttpArchiveSink } from './platform/http'
 import { PlatformClient } from './platform/client'
+import { quicOriginFor } from './license/license-quic'
+
+/**
+ * 授权服务走 HTTP/3：目标网络的 TCP 握手会被重置，而 Cloudflare 的 DNS 记录已声明
+ * alpn="h3,h2"。必须在 app ready 之前设置，故放在模块顶层。
+ */
+const licenseQuicOrigin = quicOriginFor(DEFAULT_LICENSE_ENDPOINT)
+if (licenseQuicOrigin) {
+  app.commandLine.appendSwitch('enable-quic')
+  app.commandLine.appendSwitch('origin-to-force-quic-on', licenseQuicOrigin)
+}
 import { WriteGate } from './platform/write-gate'
 import { ExamSessionStore, storeFileKey, todayKey } from './platform/exam-session-store'
 import { ProgressStore, createProgressSnapshot } from './platform/progress-store'
@@ -692,7 +713,9 @@ app.whenReady().then(() => {
     new LicenseClient({
       endpoint: DEFAULT_LICENSE_ENDPOINT,
       publicKeyBase64: LICENSE_PUBLIC_KEY_BASE64,
-      cache: licenseCache
+      cache: licenseCache,
+      // 必须用 Electron 的网络栈：才能享受 HTTP/3 引导与系统代理
+      fetchImpl: (input, init) => net.fetch(input as string, init)
     }),
     accounts,
     licenseCache
