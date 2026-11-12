@@ -68,7 +68,7 @@ function platformTitle(state: PlatformStatusInfoDto | null): string {
       :class="connectedClass(platformState?.connected)"
       :title="platformTitle(platformState)"
     >
-      <span class="lic-dot"></span><b>考试平台</b>
+      <span class="lic-dot"></span><b>平台</b>
       <span class="lic-rate">{{
         rateText(platformState?.latencyMs, platformState?.connected)
       }}</span>
