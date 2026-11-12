@@ -661,485 +661,499 @@ async function saveSettings(): Promise<void> {
       </header>
       <div class="policy-body">
         <div class="policy-panes single">
-          <section id="pane-platform" class="pane">
-            <h3 class="pane-title">平台连接</h3>
-            <p class="pane-lead">
-              平台地址已预置默认值，一般无需修改。如需切换平台，填写新地址（含端口）后保存即可。
-            </p>
+          <div class="pane-col">
+            <section id="pane-platform" class="pane">
+              <h3 class="pane-title">平台连接</h3>
+              <p class="pane-lead">
+                平台地址已预置默认值，一般无需修改。如需切换平台，填写新地址（含端口）后保存即可。
+              </p>
 
-            <div class="field">
-              <label>平台地址</label>
-              <input
-                v-model="settingsForm.baseUrl"
-                class="input"
-                type="text"
-                placeholder="http://host:port"
-                spellcheck="false"
-              />
-              <div class="hintline">必须以 http:// 或 https:// 开头；结尾斜杠会自动去掉。</div>
-            </div>
-
-            <div class="hintline">
-              保存后用于登录、任务执行与题库读取；添加账号时会用该地址校验登录。
-            </div>
-          </section>
-
-          <section id="pane-log" class="pane">
-            <h3 class="pane-title">通知与日志</h3>
-            <p class="pane-lead">
-              运行日志按天保存；账号失败时可发送系统通知，不打断其余账号运行。
-            </p>
-
-            <label class="checkbox">
-              <input v-model="settingsForm.notifyOnFailure" type="checkbox" />
-              账号失败时发送系统通知
-            </label>
-
-            <div class="field pane-field">
-              <label>运行日志保留天数</label>
-              <input
-                v-model.number="settingsForm.logRetentionDays"
-                class="input"
-                type="number"
-                min="1"
-                max="90"
-              />
-              <div class="hintline">超过保留天数的日志文件会自动清理（1–90 天）。</div>
-            </div>
-
-            <div class="hintline">请求/响应报文会脱敏后单独留档，保留 7 天。</div>
-
-            <div class="grid-2">
-              <button class="btn" type="button" @click="sendTestNotification">发送测试通知</button>
-              <button class="btn" type="button" @click="openLogDirAction">打开日志目录</button>
-            </div>
-            <div v-if="logActionMessage" class="hintline">{{ logActionMessage }}</div>
-          </section>
-
-          <section id="pane-exam" class="pane">
-            <h3 class="pane-title">题库与试卷</h3>
-            <p class="pane-lead">
-              按「单位 → 分类 → 年份 →
-              题库」选择执行题库，再从该题库下选择一份可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
-            </p>
-
-            <div v-if="!hasEnabledAccount" class="pick-empty">
-              请先添加并启用账号后再配置题库与可考试卷。
-            </div>
-
-            <template v-else>
-              <div class="preset-card">
-                <div class="preset-head">
-                  <span class="k">当前题库预设</span>
-                  <span class="pill" :class="bankAlignment.cls">{{ bankAlignment.text }}</span>
-                </div>
-                <div class="preset-title">{{ settingsForm.bankName || '还没有设置题库预设' }}</div>
-                <div class="preset-sub">当前题库：{{ bankCatalog?.currentBankName || '未知' }}</div>
-              </div>
-
-              <div v-if="bankCatalog" class="pane-meta">
-                <span class="k">读取账号</span>
-                <b>{{ bankCatalog.accountName || '—' }}</b>
-                <span class="muted">平台当前：{{ bankCatalog.currentBankName || '未选择' }}</span>
-              </div>
-
-              <div class="stepbar">
-                <template v-for="(label, index) in ['单位', '分类', '年份', '题库']" :key="label">
-                  <div class="step-node">
-                    <span
-                      class="step-dot"
-                      :class="{ done: bankStage > index, active: bankStage === index }"
-                    >
-                      {{ bankStage > index ? '✓' : index + 1 }}
-                    </span>
-                    <span class="step-label" :class="{ done: bankStage > index }">{{ label }}</span>
-                  </div>
-                  <span
-                    v-if="index < 3"
-                    class="step-line"
-                    :class="{ done: bankStage > index + 1 }"
-                  ></span>
-                </template>
-              </div>
-
-              <p class="section-label">选择题库</p>
-
-              <button class="selector-row" type="button" @click="openBankPicker('unit')">
-                <span class="sel-label">单位</span>
-                <span class="sel-value" :class="{ placeholder: !bankUnitId }">{{
-                  bankUnitId ? selectedUnitName : '选择单位'
-                }}</span>
-                <span class="sel-arrow">›</span>
-              </button>
-
-              <button
-                v-if="bankUnitId"
-                class="selector-row"
-                type="button"
-                @click="openBankPicker('style')"
-              >
-                <span class="sel-label">分类</span>
-                <span class="sel-value" :class="{ placeholder: bankStyleId === null }">{{
-                  bankStyleId !== null ? selectedStyleName : '选择分类'
-                }}</span>
-                <span class="sel-arrow">›</span>
-              </button>
-
-              <button
-                v-if="bankStyleId !== null"
-                class="selector-row"
-                type="button"
-                @click="openBankPicker('year')"
-              >
-                <span class="sel-label">年份</span>
-                <span class="sel-value" :class="{ placeholder: !bankYear }">{{
-                  bankYear || '选择年份'
-                }}</span>
-                <span class="sel-arrow">›</span>
-              </button>
-
-              <button
-                v-if="bankYear"
-                class="selector-row"
-                type="button"
-                @click="openBankPicker('bank')"
-              >
-                <span class="sel-label">题库</span>
-                <span class="sel-value" :class="{ placeholder: !settingsForm.bankId }">{{
-                  settingsForm.bankName || '选择题库'
-                }}</span>
-                <span class="sel-arrow">›</span>
-              </button>
-
-              <div v-if="bankError" class="pick-empty">{{ bankError }}</div>
-              <div v-else-if="bankLoading" class="hintline">正在读取题库目录…</div>
-
-              <template v-if="settingsForm.bankId">
-                <p class="section-label">题库详情</p>
-                <div class="preset-card">
-                  <div class="preset-head">
-                    <b>{{ settingsForm.bankName }}</b>
-                    <span class="pill idle">
-                      {{
-                        selectedBankOption
-                          ? `${selectedBankOption.questionCount} 题 · ${selectedBankOption.stateName || '—'}`
-                          : '已选择'
-                      }}
-                    </span>
-                  </div>
-                  <div class="preset-sub">
-                    {{
-                      [
-                        selectedUnitName,
-                        selectedStyleName,
-                        selectedYearName ? `${selectedYearName} 年` : ''
-                      ]
-                        .filter(Boolean)
-                        .join(' / ') || '—'
-                    }}
-                  </div>
-                  <div v-if="selectedBankOption" class="hintline">
-                    总 {{ selectedBankOption.questionCount }} 题 · 单选
-                    {{ selectedBankOption.singleCount }} · 多选
-                    {{ selectedBankOption.multipleCount }} · 判断
-                    {{ selectedBankOption.judgeCount }}
-                  </div>
-
-                  <p class="section-label">可考试卷</p>
-                  <div class="pick-list">
-                    <label
-                      v-for="paper in paperInfo?.papers ?? []"
-                      :key="paper.paperId"
-                      class="pick"
-                    >
-                      <input
-                        type="radio"
-                        name="paper"
-                        :checked="settingsForm.paperId === paper.paperId"
-                        @change="selectPaper(paper)"
-                      />
-                      <span class="pn">{{ paper.paperName }}</span>
-                      <span class="meta"
-                        >总分 {{ paper.totalScore }} · 及格 {{ paper.passingGrade }}</span
-                      >
-                    </label>
-                    <div v-if="papersError" class="pick-empty">{{ papersError }}</div>
-                    <div v-else-if="papersLoading" class="pick-empty">正在读取可考试卷…</div>
-                    <div v-else-if="paperInfo && paperInfo.papers.length === 0" class="pick-empty">
-                      该题库没有可考试卷，运行时会无法开考
-                    </div>
-                    <div v-else-if="!paperInfo" class="pick-empty">尚未读取可考试卷</div>
-                  </div>
-                </div>
-
-                <div v-if="paperInfo && paperInfo.papers.length > 1" class="hintline">
-                  共 {{ paperInfo.papers.length }} 份，请选择一份。
-                </div>
-                <div v-else-if="settingsForm.paperId" class="hintline">
-                  当前预设：{{ settingsForm.paperName || settingsForm.paperId }}
-                </div>
-                <div v-else class="hintline warn">请选择一份可考试卷。</div>
-              </template>
-              <div v-else class="hintline">请依次选择单位、分类、年份和题库。</div>
-            </template>
-          </section>
-
-          <section id="pane-plan" class="pane">
-            <h3 class="pane-title">运行计划</h3>
-            <p class="pane-lead">平台要求：累计练习时长超过 2 小时得 10 分，不足得 0 分。</p>
-            <div class="hintline warn">
-              同账号可并行开多场（已实测：2 场同时进行，逐场交卷、逐场结算不受影响）。
-            </div>
-
-            <div class="field pane-field">
-              <label>单轮最多开几场（场次越多，每场挂得越短）</label>
-              <div class="seg">
-                <label v-for="option in sessionOptions" :key="option.value">
-                  <input
-                    v-model.number="settingsForm.maxSessions"
-                    type="radio"
-                    name="maxSessions"
-                    :value="option.value"
-                  />
-                  <span class="seg-t">{{ option.title }}</span>
-                  <span class="seg-s">{{ option.desc }}</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="grid-3">
               <div class="field">
-                <label>创建间隔</label>
-                <select v-model.number="settingsForm.createGapMinutes" class="input">
-                  <option v-for="minute in gapOptions" :key="minute" :value="minute">
-                    {{ minute }} 分钟
-                  </option>
-                </select>
-                <div class="hintline">不一次性创建，逐场开考</div>
-              </div>
-              <div class="field">
-                <label>提交间隔</label>
-                <select v-model.number="settingsForm.submitGapMinutes" class="input">
-                  <option v-for="minute in gapOptions" :key="minute" :value="minute">
-                    {{ minute }} 分钟
-                  </option>
-                </select>
-                <div class="hintline">逐场交卷，避免批量结算丢分</div>
-              </div>
-              <div class="field">
-                <label>结算后复核</label>
-                <select v-model.number="settingsForm.reviewGapMinutes" class="input">
-                  <option v-for="minute in gapOptions" :key="minute" :value="minute">
-                    {{ minute }} 分钟
-                  </option>
-                </select>
-                <div class="hintline">核对流水到账再开下一场</div>
-              </div>
-            </div>
-
-            <div class="grid-3">
-              <div class="field">
-                <label>单轮最大轮次</label>
+                <label>平台地址</label>
                 <input
-                  v-model.number="settingsForm.maxRounds"
+                  v-model="settingsForm.baseUrl"
+                  class="input"
+                  type="text"
+                  placeholder="http://host:port"
+                  spellcheck="false"
+                />
+                <div class="hintline">必须以 http:// 或 https:// 开头；结尾斜杠会自动去掉。</div>
+              </div>
+
+              <div class="hintline">
+                保存后用于登录、任务执行与题库读取；添加账号时会用该地址校验登录。
+              </div>
+            </section>
+
+            <section id="pane-log" class="pane">
+              <h3 class="pane-title">通知与日志</h3>
+              <p class="pane-lead">
+                运行日志按天保存；账号失败时可发送系统通知，不打断其余账号运行。
+              </p>
+
+              <label class="checkbox">
+                <input v-model="settingsForm.notifyOnFailure" type="checkbox" />
+                账号失败时发送系统通知
+              </label>
+
+              <div class="field pane-field">
+                <label>运行日志保留天数</label>
+                <input
+                  v-model.number="settingsForm.logRetentionDays"
                   class="input"
                   type="number"
                   min="1"
-                  max="12"
+                  max="90"
                 />
-                <div class="hintline">连续两轮无增长即停</div>
+                <div class="hintline">超过保留天数的日志文件会自动清理（1–90 天）。</div>
               </div>
-              <div class="field">
-                <label>未到账补交次数</label>
-                <input
-                  v-model.number="settingsForm.maxRepairAttempts"
-                  class="input"
-                  type="number"
-                  min="0"
-                  max="5"
-                />
-                <div class="hintline">补交后再查流水</div>
-              </div>
-              <div class="field">
-                <label>目标题数</label>
-                <input
-                  v-model.number="settingsForm.requiredQuestions"
-                  class="input"
-                  type="number"
-                  min="50"
-                  max="1000"
-                  step="10"
-                />
-                <div class="hintline">每场题数由试卷决定</div>
-              </div>
-            </div>
 
-            <div class="grid-2">
-              <div class="field">
-                <label>目标练习时长（分钟）</label>
-                <input
-                  v-model.number="settingsForm.requiredStudyMinutes"
-                  class="input"
-                  type="number"
-                  min="30"
-                  max="600"
-                  step="10"
-                />
-                <div class="hintline">平台要求超过 2 小时（120 分钟），按今日已学扣减</div>
-              </div>
-              <div class="field">
-                <label>无增长处理</label>
-                <label class="checkbox">
-                  <input v-model="settingsForm.stopWhenNoProgress" type="checkbox" />
-                  连续两轮无增长时自动停止
-                </label>
-                <div class="hintline">关闭后会一直跑到最大轮次</div>
-              </div>
-            </div>
+              <div class="hintline">请求/响应报文会脱敏后单独留档，保留 7 天。</div>
 
-            <div class="summary">
-              <div class="sum-row">
-                <span>场次构成</span>
-                <b>按缺口动态排 · 最多 {{ settingsForm.maxSessions }} 场</b>
-                <span class="muted">先补积分，再凑题数/时长</span>
+              <div class="grid-2">
+                <button class="btn" type="button" @click="sendTestNotification">
+                  发送测试通知
+                </button>
+                <button class="btn" type="button" @click="openLogDirAction">打开日志目录</button>
               </div>
-              <div class="sum-row">
-                <span>累计时长</span>
-                <b>按剩余缺口补足</b>
-                <span class="ok">目标 {{ studyTargetText }}，扣除今日已学</span>
-              </div>
-              <div class="sum-row">
-                <span>执行方式</span>
-                <b>逐场开考 · 并行挂机 · 逐场交卷</b>
-                <span class="muted">每场核对流水</span>
-              </div>
-              <div class="sum-row">
-                <span>顺带得分</span>
-                <b>模拟 8 分 · 手机 16 分</b>
-                <span class="muted">多开的场次只凑时长/题数</span>
-              </div>
-              <div class="sum-row">
-                <span>题数</span>
-                <b>目标 {{ settingsForm.requiredQuestions }} 题</b>
-                <span class="muted">超出不计分</span>
-              </div>
-            </div>
+              <div v-if="logActionMessage" class="hintline">{{ logActionMessage }}</div>
+            </section>
 
-            <div class="hintline warn">
-              不一次性创建或提交：批量结算容易只加进度、不写积分（11-05
-              模拟考试第二场即为此类）。每场结算后先核对流水再继续。
-            </div>
-          </section>
+            <section id="pane-exam" class="pane">
+              <h3 class="pane-title">题库与试卷</h3>
+              <p class="pane-lead">
+                按「单位 → 分类 → 年份 →
+                题库」选择执行题库，再从该题库下选择一份可考试卷。运行时若平台当前题库与预设不一致，会自动切换并复核。
+              </p>
 
-          <section id="pane-reading" class="pane">
-            <h3 class="pane-title">阅读预设</h3>
-            <p class="pane-lead">
-              按「分类 → 子分类 →
-              文章」选择每天阅读的文章；文章为必选。选完一级分类会自动进入下一步。
-            </p>
+              <div v-if="!hasEnabledAccount" class="pick-empty">
+                请先添加并启用账号后再配置题库与可考试卷。
+              </div>
 
-            <div v-if="!hasEnabledAccount" class="pick-empty">
-              请先添加并启用账号后再配置阅读预设。
-            </div>
-
-            <template v-else>
-              <div class="preset-card">
-                <div class="preset-head">
-                  <span class="k">当前阅读预设</span>
-                  <span class="pill" :class="settingsForm.readingArticleId ? 'done' : 'idle'">
-                    {{ settingsForm.readingArticleId ? '已设置' : '未设置' }}
-                  </span>
+              <template v-else>
+                <div class="preset-card">
+                  <div class="preset-head">
+                    <span class="k">当前题库预设</span>
+                    <span class="pill" :class="bankAlignment.cls">{{ bankAlignment.text }}</span>
+                  </div>
+                  <div class="preset-title">
+                    {{ settingsForm.bankName || '还没有设置题库预设' }}
+                  </div>
+                  <div class="preset-sub">
+                    当前题库：{{ bankCatalog?.currentBankName || '未知' }}
+                  </div>
                 </div>
-                <div class="preset-title">
-                  {{
-                    selectedReadingArticle?.title ||
-                    settingsForm.readingArticleTitle ||
-                    '还没有设置阅读文章'
-                  }}
+
+                <div v-if="bankCatalog" class="pane-meta">
+                  <span class="k">读取账号</span>
+                  <b>{{ bankCatalog.accountName || '—' }}</b>
+                  <span class="muted">平台当前：{{ bankCatalog.currentBankName || '未选择' }}</span>
                 </div>
-                <div class="preset-sub">{{ readingPath }}</div>
-              </div>
 
-              <div class="pane-meta">
-                <span class="k">读取账号</span>
-                <b>{{ readingAccountName || '—' }}</b>
-              </div>
+                <div class="stepbar">
+                  <template v-for="(label, index) in ['单位', '分类', '年份', '题库']" :key="label">
+                    <div class="step-node">
+                      <span
+                        class="step-dot"
+                        :class="{ done: bankStage > index, active: bankStage === index }"
+                      >
+                        {{ bankStage > index ? '✓' : index + 1 }}
+                      </span>
+                      <span class="step-label" :class="{ done: bankStage > index }">{{
+                        label
+                      }}</span>
+                    </div>
+                    <span
+                      v-if="index < 3"
+                      class="step-line"
+                      :class="{ done: bankStage > index + 1 }"
+                    ></span>
+                  </template>
+                </div>
 
-              <p class="section-label">选择文章</p>
+                <p class="section-label">选择题库</p>
 
-              <button class="selector-row" type="button" @click="openReadingPicker('category')">
-                <span class="sel-label">分类</span>
-                <span class="sel-value" :class="{ placeholder: !settingsForm.readingCategoryId }">
-                  {{ settingsForm.readingCategoryName || '选择分类' }}
-                </span>
-                <span class="sel-arrow">›</span>
-              </button>
+                <button class="selector-row" type="button" @click="openBankPicker('unit')">
+                  <span class="sel-label">单位</span>
+                  <span class="sel-value" :class="{ placeholder: !bankUnitId }">{{
+                    bankUnitId ? selectedUnitName : '选择单位'
+                  }}</span>
+                  <span class="sel-arrow">›</span>
+                </button>
 
-              <button
-                v-if="readingChildrenList.length > 0"
-                class="selector-row"
-                type="button"
-                @click="openReadingPicker('child')"
-              >
-                <span class="sel-label">子分类</span>
-                <span
-                  class="sel-value"
-                  :class="{ placeholder: !settingsForm.readingSubCategoryId }"
+                <button
+                  v-if="bankUnitId"
+                  class="selector-row"
+                  type="button"
+                  @click="openBankPicker('style')"
                 >
-                  {{ settingsForm.readingSubCategoryName || '选择子分类' }}
-                </span>
-                <span class="sel-arrow">›</span>
-              </button>
+                  <span class="sel-label">分类</span>
+                  <span class="sel-value" :class="{ placeholder: bankStyleId === null }">{{
+                    bankStyleId !== null ? selectedStyleName : '选择分类'
+                  }}</span>
+                  <span class="sel-arrow">›</span>
+                </button>
 
-              <button
-                v-if="settingsForm.readingCategoryId"
-                class="selector-row"
-                type="button"
-                @click="openReadingPicker('article')"
-              >
-                <span class="sel-label">文章</span>
-                <span class="sel-value" :class="{ placeholder: !settingsForm.readingArticleId }">
-                  {{ settingsForm.readingArticleTitle || '选择文章' }}
-                </span>
-                <span class="sel-arrow">›</span>
-              </button>
+                <button
+                  v-if="bankStyleId !== null"
+                  class="selector-row"
+                  type="button"
+                  @click="openBankPicker('year')"
+                >
+                  <span class="sel-label">年份</span>
+                  <span class="sel-value" :class="{ placeholder: !bankYear }">{{
+                    bankYear || '选择年份'
+                  }}</span>
+                  <span class="sel-arrow">›</span>
+                </button>
 
-              <label class="checkbox">
-                <input v-model="settingsForm.readingFallback" type="checkbox" />
-                预设文章失效时，自动改读首篇可用文章
-              </label>
+                <button
+                  v-if="bankYear"
+                  class="selector-row"
+                  type="button"
+                  @click="openBankPicker('bank')"
+                >
+                  <span class="sel-label">题库</span>
+                  <span class="sel-value" :class="{ placeholder: !settingsForm.bankId }">{{
+                    settingsForm.bankName || '选择题库'
+                  }}</span>
+                  <span class="sel-arrow">›</span>
+                </button>
 
-              <p class="section-label">文章预览</p>
+                <div v-if="bankError" class="pick-empty">{{ bankError }}</div>
+                <div v-else-if="bankLoading" class="hintline">正在读取题库目录…</div>
+
+                <template v-if="settingsForm.bankId">
+                  <p class="section-label">题库详情</p>
+                  <div class="preset-card">
+                    <div class="preset-head">
+                      <b>{{ settingsForm.bankName }}</b>
+                      <span class="pill idle">
+                        {{
+                          selectedBankOption
+                            ? `${selectedBankOption.questionCount} 题 · ${selectedBankOption.stateName || '—'}`
+                            : '已选择'
+                        }}
+                      </span>
+                    </div>
+                    <div class="preset-sub">
+                      {{
+                        [
+                          selectedUnitName,
+                          selectedStyleName,
+                          selectedYearName ? `${selectedYearName} 年` : ''
+                        ]
+                          .filter(Boolean)
+                          .join(' / ') || '—'
+                      }}
+                    </div>
+                    <div v-if="selectedBankOption" class="hintline">
+                      总 {{ selectedBankOption.questionCount }} 题 · 单选
+                      {{ selectedBankOption.singleCount }} · 多选
+                      {{ selectedBankOption.multipleCount }} · 判断
+                      {{ selectedBankOption.judgeCount }}
+                    </div>
+
+                    <p class="section-label">可考试卷</p>
+                    <div class="pick-list">
+                      <label
+                        v-for="paper in paperInfo?.papers ?? []"
+                        :key="paper.paperId"
+                        class="pick"
+                      >
+                        <input
+                          type="radio"
+                          name="paper"
+                          :checked="settingsForm.paperId === paper.paperId"
+                          @change="selectPaper(paper)"
+                        />
+                        <span class="pn">{{ paper.paperName }}</span>
+                        <span class="meta"
+                          >总分 {{ paper.totalScore }} · 及格 {{ paper.passingGrade }}</span
+                        >
+                      </label>
+                      <div v-if="papersError" class="pick-empty">{{ papersError }}</div>
+                      <div v-else-if="papersLoading" class="pick-empty">正在读取可考试卷…</div>
+                      <div
+                        v-else-if="paperInfo && paperInfo.papers.length === 0"
+                        class="pick-empty"
+                      >
+                        该题库没有可考试卷，运行时会无法开考
+                      </div>
+                      <div v-else-if="!paperInfo" class="pick-empty">尚未读取可考试卷</div>
+                    </div>
+                  </div>
+
+                  <div v-if="paperInfo && paperInfo.papers.length > 1" class="hintline">
+                    共 {{ paperInfo.papers.length }} 份，请选择一份。
+                  </div>
+                  <div v-else-if="settingsForm.paperId" class="hintline">
+                    当前预设：{{ settingsForm.paperName || settingsForm.paperId }}
+                  </div>
+                  <div v-else class="hintline warn">请选择一份可考试卷。</div>
+                </template>
+                <div v-else class="hintline">请依次选择单位、分类、年份和题库。</div>
+              </template>
+            </section>
+          </div>
+          <div class="pane-col">
+            <section id="pane-plan" class="pane">
+              <h3 class="pane-title">运行计划</h3>
+              <p class="pane-lead">平台要求：累计练习时长超过 2 小时得 10 分，不足得 0 分。</p>
+              <div class="hintline warn">
+                同账号可并行开多场（已实测：2 场同时进行，逐场交卷、逐场结算不受影响）。
+              </div>
+
+              <div class="field pane-field">
+                <label>单轮最多开几场（场次越多，每场挂得越短）</label>
+                <div class="seg">
+                  <label v-for="option in sessionOptions" :key="option.value">
+                    <input
+                      v-model.number="settingsForm.maxSessions"
+                      type="radio"
+                      name="maxSessions"
+                      :value="option.value"
+                    />
+                    <span class="seg-t">{{ option.title }}</span>
+                    <span class="seg-s">{{ option.desc }}</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div class="field">
+                  <label>创建间隔</label>
+                  <select v-model.number="settingsForm.createGapMinutes" class="input">
+                    <option v-for="minute in gapOptions" :key="minute" :value="minute">
+                      {{ minute }} 分钟
+                    </option>
+                  </select>
+                  <div class="hintline">不一次性创建，逐场开考</div>
+                </div>
+                <div class="field">
+                  <label>提交间隔</label>
+                  <select v-model.number="settingsForm.submitGapMinutes" class="input">
+                    <option v-for="minute in gapOptions" :key="minute" :value="minute">
+                      {{ minute }} 分钟
+                    </option>
+                  </select>
+                  <div class="hintline">逐场交卷，避免批量结算丢分</div>
+                </div>
+                <div class="field">
+                  <label>结算后复核</label>
+                  <select v-model.number="settingsForm.reviewGapMinutes" class="input">
+                    <option v-for="minute in gapOptions" :key="minute" :value="minute">
+                      {{ minute }} 分钟
+                    </option>
+                  </select>
+                  <div class="hintline">核对流水到账再开下一场</div>
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div class="field">
+                  <label>单轮最大轮次</label>
+                  <input
+                    v-model.number="settingsForm.maxRounds"
+                    class="input"
+                    type="number"
+                    min="1"
+                    max="12"
+                  />
+                  <div class="hintline">连续两轮无增长即停</div>
+                </div>
+                <div class="field">
+                  <label>未到账补交次数</label>
+                  <input
+                    v-model.number="settingsForm.maxRepairAttempts"
+                    class="input"
+                    type="number"
+                    min="0"
+                    max="5"
+                  />
+                  <div class="hintline">补交后再查流水</div>
+                </div>
+                <div class="field">
+                  <label>目标题数</label>
+                  <input
+                    v-model.number="settingsForm.requiredQuestions"
+                    class="input"
+                    type="number"
+                    min="50"
+                    max="1000"
+                    step="10"
+                  />
+                  <div class="hintline">每场题数由试卷决定</div>
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label>目标练习时长（分钟）</label>
+                  <input
+                    v-model.number="settingsForm.requiredStudyMinutes"
+                    class="input"
+                    type="number"
+                    min="30"
+                    max="600"
+                    step="10"
+                  />
+                  <div class="hintline">平台要求超过 2 小时（120 分钟），按今日已学扣减</div>
+                </div>
+                <div class="field">
+                  <label>无增长处理</label>
+                  <label class="checkbox">
+                    <input v-model="settingsForm.stopWhenNoProgress" type="checkbox" />
+                    连续两轮无增长时自动停止
+                  </label>
+                  <div class="hintline">关闭后会一直跑到最大轮次</div>
+                </div>
+              </div>
+
               <div class="summary">
                 <div class="sum-row">
-                  <span>标题</span>
-                  <b>{{
-                    selectedReadingArticle?.title || settingsForm.readingArticleTitle || '未选择'
-                  }}</b>
+                  <span>场次构成</span>
+                  <b>按缺口动态排 · 最多 {{ settingsForm.maxSessions }} 场</b>
+                  <span class="muted">先补积分，再凑题数/时长</span>
                 </div>
                 <div class="sum-row">
-                  <span>分类路径</span>
-                  <b>{{ readingPath }}</b>
+                  <span>累计时长</span>
+                  <b>按剩余缺口补足</b>
+                  <span class="ok">目标 {{ studyTargetText }}，扣除今日已学</span>
                 </div>
                 <div class="sum-row">
-                  <span>类型</span>
-                  <b>{{
-                    selectedReadingArticle
-                      ? selectedReadingArticle.style === 0
-                        ? '普通文章'
-                        : 'PDF 文档'
-                      : '未选择'
-                  }}</b>
+                  <span>执行方式</span>
+                  <b>逐场开考 · 并行挂机 · 逐场交卷</b>
+                  <span class="muted">每场核对流水</span>
                 </div>
                 <div class="sum-row">
-                  <span>可读状态</span>
-                  <b>{{ selectedReadingArticle ? '可读' : '未选择' }}</b>
+                  <span>顺带得分</span>
+                  <b>模拟 8 分 · 手机 16 分</b>
+                  <span class="muted">多开的场次只凑时长/题数</span>
+                </div>
+                <div class="sum-row">
+                  <span>题数</span>
+                  <b>目标 {{ settingsForm.requiredQuestions }} 题</b>
+                  <span class="muted">超出不计分</span>
                 </div>
               </div>
 
-              <div v-if="readingError" class="pick-empty">{{ readingError }}</div>
-            </template>
-          </section>
+              <div class="hintline warn">
+                不一次性创建或提交：批量结算容易只加进度、不写积分（11-05
+                模拟考试第二场即为此类）。每场结算后先核对流水再继续。
+              </div>
+            </section>
+
+            <section id="pane-reading" class="pane">
+              <h3 class="pane-title">阅读预设</h3>
+              <p class="pane-lead">
+                按「分类 → 子分类 →
+                文章」选择每天阅读的文章；文章为必选。选完一级分类会自动进入下一步。
+              </p>
+
+              <div v-if="!hasEnabledAccount" class="pick-empty">
+                请先添加并启用账号后再配置阅读预设。
+              </div>
+
+              <template v-else>
+                <div class="preset-card">
+                  <div class="preset-head">
+                    <span class="k">当前阅读预设</span>
+                    <span class="pill" :class="settingsForm.readingArticleId ? 'done' : 'idle'">
+                      {{ settingsForm.readingArticleId ? '已设置' : '未设置' }}
+                    </span>
+                  </div>
+                  <div class="preset-title">
+                    {{
+                      selectedReadingArticle?.title ||
+                      settingsForm.readingArticleTitle ||
+                      '还没有设置阅读文章'
+                    }}
+                  </div>
+                  <div class="preset-sub">{{ readingPath }}</div>
+                </div>
+
+                <div class="pane-meta">
+                  <span class="k">读取账号</span>
+                  <b>{{ readingAccountName || '—' }}</b>
+                </div>
+
+                <p class="section-label">选择文章</p>
+
+                <button class="selector-row" type="button" @click="openReadingPicker('category')">
+                  <span class="sel-label">分类</span>
+                  <span class="sel-value" :class="{ placeholder: !settingsForm.readingCategoryId }">
+                    {{ settingsForm.readingCategoryName || '选择分类' }}
+                  </span>
+                  <span class="sel-arrow">›</span>
+                </button>
+
+                <button
+                  v-if="readingChildrenList.length > 0"
+                  class="selector-row"
+                  type="button"
+                  @click="openReadingPicker('child')"
+                >
+                  <span class="sel-label">子分类</span>
+                  <span
+                    class="sel-value"
+                    :class="{ placeholder: !settingsForm.readingSubCategoryId }"
+                  >
+                    {{ settingsForm.readingSubCategoryName || '选择子分类' }}
+                  </span>
+                  <span class="sel-arrow">›</span>
+                </button>
+
+                <button
+                  v-if="settingsForm.readingCategoryId"
+                  class="selector-row"
+                  type="button"
+                  @click="openReadingPicker('article')"
+                >
+                  <span class="sel-label">文章</span>
+                  <span class="sel-value" :class="{ placeholder: !settingsForm.readingArticleId }">
+                    {{ settingsForm.readingArticleTitle || '选择文章' }}
+                  </span>
+                  <span class="sel-arrow">›</span>
+                </button>
+
+                <label class="checkbox">
+                  <input v-model="settingsForm.readingFallback" type="checkbox" />
+                  预设文章失效时，自动改读首篇可用文章
+                </label>
+
+                <p class="section-label">文章预览</p>
+                <div class="summary">
+                  <div class="sum-row">
+                    <span>标题</span>
+                    <b>{{
+                      selectedReadingArticle?.title || settingsForm.readingArticleTitle || '未选择'
+                    }}</b>
+                  </div>
+                  <div class="sum-row">
+                    <span>分类路径</span>
+                    <b>{{ readingPath }}</b>
+                  </div>
+                  <div class="sum-row">
+                    <span>类型</span>
+                    <b>{{
+                      selectedReadingArticle
+                        ? selectedReadingArticle.style === 0
+                          ? '普通文章'
+                          : 'PDF 文档'
+                        : '未选择'
+                    }}</b>
+                  </div>
+                  <div class="sum-row">
+                    <span>可读状态</span>
+                    <b>{{ selectedReadingArticle ? '可读' : '未选择' }}</b>
+                  </div>
+                </div>
+
+                <div v-if="readingError" class="pick-empty">{{ readingError }}</div>
+              </template>
+            </section>
+          </div>
         </div>
       </div>
       <footer class="modal-foot policy-foot">
