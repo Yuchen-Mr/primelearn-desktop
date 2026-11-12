@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -317,15 +317,31 @@ const boardSummary = computed<BoardSummary>(() => {
   return { should, received, gap: Math.max(0, should - received), gapAccounts }
 })
 
-/** 选中账号的对账数据（随账号切换）。 */
+/** 选中账号的对账数据（随账号切换）。
+ *
+ * 积分口径（docs/openapi.yaml「7 项积分规则」）：
+ * 每日理论上限 45 分；签到按连续登录天数每日多 1 分、最多 3 分，
+ * 因此今日可达上限 = 其余 6 项上限之和(42) + min(签到上限, 连续签到天数)。
+ */
 const selectedBoard = computed<BoardSummary>(() => {
   const items = selected.value ? progressByAccount.value.get(selected.value.id) : undefined
   if (!items) {
     return { should: 0, received: 0, gap: 0, gapAccounts: 0, pendingTasks: 0 }
   }
 
-  const should = items.tasks.reduce((sum, item) => sum + item.max, 0)
-  const received = items.tasks.reduce((sum, item) => sum + Math.min(item.cur, item.max), 0)
+  const otherMax = items.tasks
+    .filter((item) => item.criterion !== 'CheckIn')
+    .reduce((sum, item) => sum + item.max, 0)
+  const signTask = items.tasks.find((item) => item.criterion === 'CheckIn')
+  const totalMax = items.tasks.reduce((sum, item) => sum + item.max, 0)
+  const days = items.consecutiveSignDays
+  const should =
+    signTask && days !== null && days !== undefined
+      ? otherMax + Math.min(signTask.max, Math.max(0, days))
+      : totalMax
+
+  const received =
+    items.todayPoints ?? items.tasks.reduce((sum, item) => sum + Math.min(item.cur, item.max), 0)
   const pendingTasks = items.tasks.filter((item) => item.cur < item.max).length
   const gap = Math.max(0, should - received)
 

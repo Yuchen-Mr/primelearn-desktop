@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+﻿import { ipcMain } from 'electron'
 import { join } from 'node:path'
 import {
   ACCOUNT_CHANNELS,
@@ -73,6 +73,7 @@ function readProgress(accounts: AccountStore, dataDir: string): AccountProgressD
       dateKey: snapshot.dateKey,
       updatedAt: snapshot.updatedAt,
       todayPoints: snapshot.todayPoints,
+      consecutiveSignDays: snapshot.consecutiveSignDays ?? null,
       tasks: snapshot.tasks.map((task) => ({
         criterion: task.criterion,
         name: task.name,

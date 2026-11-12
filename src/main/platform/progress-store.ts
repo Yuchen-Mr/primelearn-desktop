@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+﻿import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { todayKey } from './exam-session-store'
 import type { TaskBoard, TaskItem } from './types'
@@ -10,6 +10,8 @@ export interface TaskProgressSnapshot {
   dateKey: string
   updatedAt: number
   todayPoints: number | null
+  /** 已连续签到天数；用于推算今日签到可达上限（43/44/45）。 */
+  consecutiveSignDays?: number | null
   tasks: TaskItem[]
 }
 
@@ -18,7 +20,8 @@ export function createProgressSnapshot(
   accountKey: string,
   board: TaskBoard,
   todayPoints: number | null,
-  dateKey = todayKey()
+  dateKey = todayKey(),
+  consecutiveSignDays: number | null = null
 ): TaskProgressSnapshot {
   return {
     version: 1,
@@ -26,6 +29,7 @@ export function createProgressSnapshot(
     dateKey,
     updatedAt: Date.now(),
     todayPoints,
+    consecutiveSignDays,
     tasks: board.items
   }
 }

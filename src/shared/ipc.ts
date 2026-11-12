@@ -71,6 +71,8 @@ export interface AccountProgressDto {
   updatedAt: number
   /** 今日积分；尚未读取到时为 null。 */
   todayPoints: number | null
+  /** 已连续签到天数；用于推算今日可达积分上限（43/44/45）。 */
+  consecutiveSignDays?: number | null
   tasks: TaskProgressItemDto[]
 }
 

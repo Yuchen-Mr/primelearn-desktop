@@ -416,6 +416,8 @@ function createDailyScheduler(
         client: PlatformClient
         accountKey: string
         progressStore: ProgressStore
+        /** 已连续签到天数，用于推算今日积分上限。 */
+        signDays: number | null
       }
 
       const prepared: PreparedAccount[] = []
@@ -442,11 +444,15 @@ function createDailyScheduler(
           // 平台用户 ID 要登录后才知道，快照路径在登录后再确定。
           let accountKey = ''
           let progressStore: ProgressStore | null = null
+          /** 已连续签到天数：决定今日签到可达上限（1/2/3 分）。 */
+          let signDays: number | null = null
           client.setBoardObserver(({ board, todayPoints }) => {
             if (!accountKey || !progressStore) {
               return
             }
-            progressStore.save(createProgressSnapshot(accountKey, board, todayPoints))
+            progressStore.save(
+              createProgressSnapshot(accountKey, board, todayPoints, todayKey(), signDays)
+            )
           })
 
           const { login, firstIndex } = await client.login()
@@ -456,6 +462,12 @@ function createDailyScheduler(
             join(dataDir, 'progress', `${storeFileKey(accountKey)}.json`)
           )
           runtime.step(account.id, 'login', 'done', `登录成功：${login.userName}`)
+
+          try {
+            signDays = (await client.getSignInInfo()).continuousDays
+          } catch {
+            signDays = null
+          }
 
           const accountLabel = login.userName || label
           send(
@@ -496,7 +508,7 @@ function createDailyScheduler(
             runtime.step(account.id, 'bank', 'skipped', '未预设题库，沿用平台当前题库')
           }
 
-          prepared.push({ account, label, client, accountKey, progressStore })
+          prepared.push({ account, label, client, accountKey, progressStore, signDays })
         } catch (error) {
           accounts.markResult(account.id, '失败')
           const detail = error instanceof Error ? error.message : String(error)
@@ -509,7 +521,7 @@ function createDailyScheduler(
       // 第二步：多账号并行执行；挂机等待并行，平台写请求由 gate 串行。
       let anyCompleted = false
       await Promise.all(
-        prepared.map(async ({ account, label, client, accountKey, progressStore }) => {
+        prepared.map(async ({ account, label, client, accountKey, progressStore, signDays }) => {
           if (signal.aborted) {
             send('已收到停止指令，该账号未开始执行', label)
             return
@@ -582,7 +594,13 @@ function createDailyScheduler(
             try {
               const firstIndex = await client.refreshFirstIndex()
               progressStore.save(
-                createProgressSnapshot(accountKey, result.board, firstIndex.todayPoints)
+                createProgressSnapshot(
+                  accountKey,
+                  result.board,
+                  firstIndex.todayPoints,
+                  todayKey(),
+                  signDays
+                )
               )
             } catch (error) {
               console.log(
