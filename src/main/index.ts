@@ -28,11 +28,13 @@ import { createPgChecker } from './license/license-db'
 import { DEFAULT_LICENSE_ENDPOINT, LICENSE_PUBLIC_KEY_BASE64 } from './license/license-config'
 import { LicenseService, isLicenseAllowed } from './license/license-service'
 import { registerLicenseIpc } from './ipc/license'
+import { registerPlatformIpc } from './ipc/platform'
 import { registerLogsIpc } from './ipc/logs'
 import { registerSettingsIpc, type BankReader, type ReadingReader } from './ipc/settings'
 import { ensureExamBank } from './platform/bank-switch'
 import {
   LICENSE_STATE_CHANNEL,
+  PLATFORM_STATE_CHANNEL,
   RUNTIME_CHANNEL,
   SCHEDULER_STATE_CHANNEL,
   type DailyLogDto,
@@ -44,6 +46,8 @@ import { HttpArchiveStore } from './logging/http-archive'
 import { setHttpArchiveSink } from './platform/http'
 import { PlatformClient } from './platform/client'
 import { quicOriginFor } from './license/license-quic'
+import { tcpPing } from './platform/ping'
+import { PlatformHealth } from './platform/platform-health'
 
 /**
  * 授权服务走 HTTP/3：目标网络的 TCP 握手会被重置，而 Cloudflare 的 DNS 记录已声明
@@ -759,6 +763,27 @@ app.whenReady().then(() => {
   }, 30_000)
   licensePingTimer.unref?.()
 
+  // 平台连通性：只做 TCP 建连测速，不调用任何业务接口
+  const platformHealth = new PlatformHealth({
+    probe: (host, port) => tcpPing(host, port),
+    getBaseUrl
+  })
+  registerPlatformIpc(platformHealth)
+  const pushPlatformStatus = (): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(PLATFORM_STATE_CHANNEL, platformHealth.statusInfo())
+    }
+  }
+  const pingPlatform = async (): Promise<void> => {
+    await platformHealth.ping()
+    pushPlatformStatus()
+  }
+  void pingPlatform()
+  const platformPingTimer = setInterval(() => {
+    void pingPlatform()
+  }, 30_000)
+  platformPingTimer.unref?.()
+
   /** 用第一个启用账号建一个已登录客户端；设置页读取题库/试卷共用。 */
   const loginFirstAccount = async (): Promise<{
     client: PlatformClient
@@ -875,6 +900,9 @@ app.whenReady().then(() => {
   }
 
   mainWindow = createWindow()
+  // 窗口就绪后再探一次，确保界面能收到首次结果
+  void pingLicense()
+  void pingPlatform()
   scheduler = createDailyScheduler(
     mainWindow,
     accounts,

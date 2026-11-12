@@ -4,6 +4,8 @@ import {
   ACCOUNT_CHANNELS,
   LICENSE_CHANNELS,
   LICENSE_STATE_CHANNEL,
+  PLATFORM_CHANNELS,
+  PLATFORM_STATE_CHANNEL,
   LOGS_CHANNELS,
   RUNTIME_CHANNEL,
   SCHEDULER_CHANNELS,
@@ -15,6 +17,7 @@ import {
   type BankCatalogDto,
   type DailyLogDto,
   type LicenseStatusInfoDto,
+  type PlatformStatusInfoDto,
   type ExamBankDto,
   type ExamSettingsDto,
   type ExamStyleDto,
@@ -90,6 +93,11 @@ const logs = {
   list: (): Promise<IpcResult<DailyLogDto[]>> => ipcRenderer.invoke(LOGS_CHANNELS.list)
 }
 
+const platform = {
+  status: (): Promise<IpcResult<PlatformStatusInfoDto>> =>
+    ipcRenderer.invoke(PLATFORM_CHANNELS.status)
+}
+
 const license = {
   status: (): Promise<IpcResult<LicenseStatusInfoDto>> =>
     ipcRenderer.invoke(LICENSE_CHANNELS.status)
@@ -102,6 +110,7 @@ const api = {
   scheduler,
   logs,
   license,
+  platform,
   /** 订阅无人值守调度事件；返回取消订阅函数。 */
   onDailyEvent: (callback: (entry: DailyLogDto) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, entry: DailyLogDto): void => {
@@ -125,6 +134,16 @@ const api = {
     }
   },
   /** 订阅调度开始/停止状态；返回取消订阅函数。 */
+  /** 订阅平台连通状态（TCP 测速）。 */
+  onPlatformState: (callback: (status: PlatformStatusInfoDto) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: PlatformStatusInfoDto): void => {
+      callback(status)
+    }
+    ipcRenderer.on(PLATFORM_STATE_CHANNEL, listener)
+    return () => {
+      ipcRenderer.removeListener(PLATFORM_STATE_CHANNEL, listener)
+    }
+  },
   /** 订阅授权服务状态（连接速率）。 */
   onLicenseState: (callback: (status: LicenseStatusInfoDto) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: LicenseStatusInfoDto): void => {

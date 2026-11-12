@@ -7,6 +7,7 @@ import type {
   DailyLogDto,
   ExamSettingsDto,
   LicenseStatusInfoDto,
+  PlatformStatusInfoDto,
   RuntimeStepDto,
   SchedulerStatusDto
 } from '../../shared/ipc'
@@ -49,6 +50,7 @@ const showSettings = ref(false)
 const saving = ref(false)
 const schedulerState = ref<SchedulerStatusDto>({ available: false, running: false, paused: true })
 const licenseState = ref<LicenseStatusInfoDto | null>(null)
+const platformState = ref<PlatformStatusInfoDto | null>(null)
 const contextMenu = reactive({
   visible: false,
   x: 0,
@@ -60,6 +62,7 @@ let unsubscribe: (() => void) | undefined
 let unsubscribeRuntime: (() => void) | undefined
 let unsubscribeScheduler: (() => void) | undefined
 let unsubscribeLicense: (() => void) | undefined
+let unsubscribePlatform: (() => void) | undefined
 let ticker: number | undefined
 
 const selected = computed(
@@ -503,6 +506,14 @@ async function refreshScheduler(): Promise<void> {
     schedulerState.value = result.data
   }
   await refreshLicense()
+  await refreshPlatform()
+}
+
+async function refreshPlatform(): Promise<void> {
+  const result = await window.api.platform.status()
+  if (result.ok) {
+    platformState.value = result.data
+  }
 }
 
 async function refreshLicense(): Promise<void> {
@@ -720,6 +731,9 @@ onMounted(async () => {
   unsubscribeLicense = window.api.onLicenseState((status) => {
     licenseState.value = status
   })
+  unsubscribePlatform = window.api.onPlatformState((status) => {
+    platformState.value = status
+  })
   unsubscribe = window.api.onDailyEvent((entry) => {
     logs.value.push(entry)
     if (logs.value.length > 1000) {
@@ -751,6 +765,7 @@ onBeforeUnmount(() => {
   unsubscribeRuntime?.()
   unsubscribeScheduler?.()
   unsubscribeLicense?.()
+  unsubscribePlatform?.()
   if (ticker !== undefined) {
     window.clearInterval(ticker)
   }
@@ -782,6 +797,7 @@ onBeforeUnmount(() => {
       :message="message"
       :scheduler-state="schedulerState"
       :license-state="licenseState"
+      :platform-state="platformState"
       @open-settings="openSettings"
       @toggle-run="toggleRun"
     />

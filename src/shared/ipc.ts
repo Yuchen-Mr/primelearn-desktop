@@ -395,3 +395,21 @@ export const SCHEDULER_STATE_CHANNEL = 'scheduler:state'
 export const LOGS_CHANNELS = {
   list: 'logs:list'
 } as const
+
+/** 平台连通状态；只用 TCP 建连测速，不调用业务接口。 */
+export interface PlatformStatusInfoDto {
+  url: string
+  connected: boolean
+  latencyMs: number | null
+}
+
+export interface PlatformApi {
+  status(): Promise<IpcResult<PlatformStatusInfoDto>>
+}
+
+export const PLATFORM_CHANNELS = {
+  status: 'platform:status'
+} as const
+
+/** 主进程推送的平台连通状态事件。 */
+export const PLATFORM_STATE_CHANNEL = 'platform:state'
