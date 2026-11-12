@@ -133,17 +133,23 @@ export function planExamRound(
       ? Math.max(0, config.requiredStudySeconds - Math.max(0, todayStudySeconds))
       : 0
 
+  // 积分驱动的场次：模拟缺口按 4 分/场、手机缺口按 8 分/场，各类最多 2 场。
   const mockNeeded = Math.min(2, ceilDiv(mockGap, config.mockPointsPerSession))
   const mobileNeeded = Math.min(2, ceilDiv(mobileGap, config.mobilePointsPerSession))
-  // 题数驱动的手机场次：手机练习 300 题 / 签到 50 题
-  const exerciseSessions = ceilDiv(exercisesQuestionGap, perSessionQuestions)
-  // 手机考试场次同时服务「手机积分」与「已答题数」，取最大值而不是相加。
-  const mobileSessions = Math.max(mobileNeeded, exerciseSessions, signinSessions)
-  const pointSessions = mockNeeded + mobileSessions
+  const pointSessions = mockNeeded + mobileNeeded
 
+  // 非积分缺口：手机练习题数、签到题数、练习时长。
+  // 平台统计「已答」时包含模拟考试答题，因此两类考试都能补。
+  const exerciseSessions = ceilDiv(exercisesQuestionGap, perSessionQuestions)
   const questionSessions = ceilDiv(questionGap, perSessionQuestions)
   const timeSessions = studyGap > 0 ? ceilDiv(studyGap, config.maxHoldSeconds) : 0
-  const requiredSessions = Math.max(pointSessions, questionSessions, timeSessions)
+  const requiredSessions = Math.max(
+    pointSessions,
+    exerciseSessions,
+    signinSessions,
+    questionSessions,
+    timeSessions
+  )
   const total = Math.min(
     config.maxSessions,
     Math.max(requiredSessions, Math.max(0, forcedSessions))
@@ -157,8 +163,15 @@ export function planExamRound(
   for (let index = 0; index < mockNeeded; index += 1) {
     types.push(1)
   }
-  for (let index = 0; index < mobileSessions; index += 1) {
+  for (let index = 0; index < mobileNeeded; index += 1) {
     types.push(2)
+  }
+
+  // 剩余场次用于补题数/时长：手机与模拟交替，避免同类连续开考过多。
+  while (types.length < total) {
+    const mockCount = types.filter((type) => type === 1).length
+    const mobileCount = types.length - mockCount
+    types.push(mobileCount <= mockCount ? 2 : 1)
   }
 
   while (types.length > total) {

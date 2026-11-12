@@ -105,7 +105,7 @@ test('planExamRound 全部完成时返回 null', () => {
   assert.equal(planExamRound(b, DEFAULT_EXAM_RUN_CONFIG, 100, 7200), null)
 })
 
-test('planExamRound 手机练习按题数缺口补手机考试（100 题/场）', () => {
+test('planExamRound 手机练习缺口按题数补场次（手机/模拟交替）', () => {
   const b = board([
     item('MockExam', 8, 8),
     item('MobileExam', 16, 16),
@@ -119,7 +119,7 @@ test('planExamRound 手机练习按题数缺口补手机考试（100 题/场）'
   assert.equal(plan.sessions.length, 2)
   assert.deepEqual(
     plan.sessions.map((s) => s.type),
-    [2, 2]
+    [2, 1]
   )
 })
 
@@ -155,6 +155,6 @@ test('planExamRound 支持强制场次（联调）', () => {
   assert.equal(plan.sessions.length, 2)
   assert.deepEqual(
     plan.sessions.map((s) => s.type),
-    [2, 2]
+    [2, 1]
   )
 })
