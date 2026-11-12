@@ -135,7 +135,10 @@ export function registerAccountIpc(
         return failure('INVALID_PASSWORD', '密码不能为空')
       }
       if (!getBaseUrl()) {
-        return failure('NO_BASE_URL', '未配置平台地址，无法校验登录，账号未保存')
+        return failure(
+          'NO_BASE_URL',
+          '尚未配置平台地址，无法验证登录。请先在「设置 → 平台连接」填写平台地址，保存后再添加账号。'
+        )
       }
 
       // 先做平台登录探测，探测失败直接返回，账号不落库。

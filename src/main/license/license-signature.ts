@@ -1,4 +1,4 @@
-import { createPublicKey, verify } from 'node:crypto'
+﻿import { createPublicKey, verify } from 'node:crypto'
 
 /** 授权状态；unreachable 表示网络不可达，invalid 表示响应不可信。 */
 export type LicenseStatus = 'active' | 'expired' | 'revoked' | 'unknown' | 'unreachable' | 'invalid'
