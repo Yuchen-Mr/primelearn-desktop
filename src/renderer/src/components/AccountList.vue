@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed } from 'vue'
 import type { AccountDto } from '../../../shared/ipc'
 import type { AccountRow, BoardSummary, PlanRow, TaskColumn } from '../view-types'
@@ -117,10 +117,10 @@ const total = computed(() => props.rows.length)
         <h3>还没有账号</h3>
         <p>添加账号后，程序会自动完成每日签到、学习与考试任务。</p>
       </div>
-    </div>
 
-    <button class="acct-add" type="button" @click.stop="emit('add')">
-      <span aria-hidden="true">＋</span>添加账号
-    </button>
+      <button class="acct-add" type="button" @click.stop="emit('add')">
+        <span aria-hidden="true">＋</span>添加账号
+      </button>
+    </div>
   </section>
 </template>

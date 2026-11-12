@@ -1,4 +1,4 @@
-/* ============================================================================
+﻿/* ============================================================================
  * PrimeLearn 主题层（第一版青绿 · 双栏 + 底部日志）
  *
  * 配色：第一版设计（青绿 #0D9488 / 薄荷底 #F0FDFA / 橙 CTA #EA580C）
@@ -313,7 +313,7 @@ button {
 /* 添加账号 */
 .acct-add {
   flex: none;
-  margin: var(--space-sm);
+  margin-top: var(--space-xs);
   padding: var(--space-md);
   border: 1px dashed var(--color-primary);
   border-radius: var(--radius-input);
