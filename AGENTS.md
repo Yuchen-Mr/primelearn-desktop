@@ -27,6 +27,13 @@ npm run format       # Prettier
 
 改完代码至少跑一次 `npm run typecheck`。
 
+## 打包约定
+
+- **不要主动打包。** 只有用户明确说"打包 / 出安装包 / 给我个包"时才执行 `npm run build:win`。
+- 日常改代码只需 `npm run build`（生成 `out/`，供 `electron.exe .` 直接运行）或 `npm run dev`。
+- 打包前先清理旧的 `dist/`（一次约 1 GB），打完把产物路径告诉用户。
+- 不要为了"顺手验证"而打包——验证用 `out/` 跑起来看即可。
+
 ## 进程边界
 
 - `src/main`：Electron 壳、平台 HTTP、本地存储、调度、自动化、托盘。
