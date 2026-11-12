@@ -1,9 +1,9 @@
-import { test } from 'node:test'
+﻿import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AccountStore } from '../storage/account-store'
 import type { CachedLicense, LicenseCacheLike } from './license-cache'
 import { LicenseService } from './license-service'
-import type { LicenseClient } from './license-client'
+import type { LicenseChecker } from './license-client'
 
 class MemoryCache implements LicenseCacheLike {
   entries = new Map<string, CachedLicense>()
@@ -40,7 +40,7 @@ function stubAccounts(
 
 function stubClient(
   record: Array<{ cacheKey: string; idCard: string; userId: string }>
-): LicenseClient {
+): LicenseChecker {
   return {
     check: async (input: { cacheKey: string; idCard: string; userId: string }) => {
       record.push(input)
@@ -52,7 +52,7 @@ function stubClient(
         message: '已授权'
       }
     }
-  } as unknown as LicenseClient
+  } as unknown as LicenseChecker
 }
 
 test('缓存以平台 userId 为键，与账号 id 无关', async () => {

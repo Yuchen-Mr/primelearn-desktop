@@ -1,4 +1,4 @@
-import type { LicenseCacheLike } from './license-cache'
+﻿import type { LicenseCacheLike } from './license-cache'
 import {
   buildCanonicalPayload,
   describeLicenseStatus,
@@ -40,9 +40,48 @@ export interface LicenseClientOptions {
 const DEFAULT_TIMEOUT_MS = 15_000
 const DEFAULT_SKEW_MS = 10 * 60 * 1000
 
+/** 授权校验器：HTTP 与数据库两种实现共用这个接口。 */
+export interface LicenseChecker {
+  check(input: LicenseCheckInput): Promise<LicenseVerdict>
+}
+
 /** 判定是否允许运行。 */
 export function isLicenseAllowed(verdict: LicenseVerdict): boolean {
   return verdict.status === 'active'
+}
+
+/** 连不上服务时的兜底：仅允许"同一天内校验成功且未过期"的缓存放行。 */
+export function applyLicenseFallback(
+  cache: LicenseCacheLike,
+  input: LicenseCheckInput,
+  now: number
+): LicenseVerdict {
+  const cached = cache.get(input.cacheKey)
+  const usable =
+    !!cached &&
+    cached.userId === input.userId &&
+    cached.status === 'active' &&
+    !!cached.expiresAt &&
+    cached.expiresAt > now &&
+    isSameLocalDay(cached.verifiedAt, now)
+
+  if (usable && cached) {
+    return {
+      status: 'active',
+      expiresAt: cached.expiresAt,
+      verifiedAt: cached.verifiedAt,
+      offline: true,
+      message: '授权服务不可达，使用今日已验证的授权继续运行'
+    }
+  }
+
+  return {
+    status: 'unreachable',
+    expiresAt: cached?.expiresAt ?? null,
+    verifiedAt: now,
+    offline: true,
+    message: describeLicenseStatus('unreachable', null)
+  }
 }
 
 /**
@@ -177,32 +216,7 @@ export class LicenseClient {
 
   /** 连不上服务时的处理：仅允许"同一天内校验成功且未过期"的缓存放行。 */
   private fallback(input: LicenseCheckInput, now: number): LicenseVerdict {
-    const cached = this.options.cache.get(input.cacheKey)
-    const usable =
-      !!cached &&
-      cached.userId === input.userId &&
-      cached.status === 'active' &&
-      !!cached.expiresAt &&
-      cached.expiresAt > now &&
-      isSameLocalDay(cached.verifiedAt, now)
-
-    if (usable && cached) {
-      return {
-        status: 'active',
-        expiresAt: cached.expiresAt,
-        verifiedAt: cached.verifiedAt,
-        offline: true,
-        message: '授权服务不可达，使用今日已验证的授权继续运行'
-      }
-    }
-
-    return {
-      status: 'unreachable',
-      expiresAt: cached?.expiresAt ?? null,
-      verifiedAt: now,
-      offline: true,
-      message: describeLicenseStatus('unreachable', null)
-    }
+    return applyLicenseFallback(this.options.cache, input, now)
   }
 
   private invalid(now: number, message: string): LicenseVerdict {

@@ -1,4 +1,4 @@
-﻿import {
+import {
   app,
   shell,
   BrowserWindow,
@@ -21,7 +21,10 @@ import { RuntimeRegistry } from './automation/runtime-registry'
 import { computeRunDeadline } from './automation/run-window'
 import { registerAccountIpc } from './ipc/accounts'
 import { LicenseCache } from './license/license-cache'
-import { LicenseClient } from './license/license-client'
+import { LicenseClient, type LicenseChecker } from './license/license-client'
+import { DbLicenseClient } from './license/license-db-client'
+import { readLicenseDbConfig } from './license/license-db-config'
+import { createPgChecker } from './license/license-db'
 import { DEFAULT_LICENSE_ENDPOINT, LICENSE_PUBLIC_KEY_BASE64 } from './license/license-config'
 import { LicenseService, isLicenseAllowed } from './license/license-service'
 import { registerLogsIpc } from './ipc/logs'
@@ -707,19 +710,23 @@ app.whenReady().then(() => {
     settings.get().baseUrl || (process.env.PRIMELEARN_BASE_URL?.trim() ?? '')
   const logStore = new RunLogStore(join(dataDir, 'logs'))
   logStore.prune(settings.get().logRetentionDays)
-  // 授权校验：结果缓存在本地，用于断网当天兜底
+  // 授权校验：优先用数据库直连（pooler 可达），否则回退到 Edge Function
   const licenseCache = new LicenseCache(join(dataDir, 'license-cache.json'))
-  const license = new LicenseService(
-    new LicenseClient({
-      endpoint: DEFAULT_LICENSE_ENDPOINT,
-      publicKeyBase64: LICENSE_PUBLIC_KEY_BASE64,
-      cache: licenseCache,
-      // 必须用 Electron 的网络栈：才能享受 HTTP/3 引导与系统代理
-      fetchImpl: (input, init) => net.fetch(input as string, init)
-    }),
-    accounts,
-    licenseCache
-  )
+  const licenseDb = readLicenseDbConfig(join(app.getAppPath(), 'resources'))
+  const licenseChecker: LicenseChecker = licenseDb
+    ? new DbLicenseClient({
+        query: createPgChecker(licenseDb.connectionString),
+        cache: licenseCache
+      })
+    : new LicenseClient({
+        endpoint: DEFAULT_LICENSE_ENDPOINT,
+        publicKeyBase64: LICENSE_PUBLIC_KEY_BASE64,
+        cache: licenseCache,
+        // 必须用 Electron 的网络栈：才能享受 HTTP/3 引导与系统代理
+        fetchImpl: (input, init) => net.fetch(input as string, init)
+      })
+  const license = new LicenseService(licenseChecker, accounts, licenseCache)
+  console.log(`[授权] 校验通道：${licenseDb ? '数据库直连' : 'Edge Function（HTTP）'}`)
   // 请求/响应报文脱敏留档（单独目录，保留 7 天）
   const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
   httpArchive.prune(7)

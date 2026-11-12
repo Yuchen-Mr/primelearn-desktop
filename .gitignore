@@ -55,3 +55,6 @@ docs/
 *.sln.docstates
 Thumbs.db
 Desktop.ini
+
+# 授权数据库连接串（含密码，禁止入库）
+resources/license.db.json

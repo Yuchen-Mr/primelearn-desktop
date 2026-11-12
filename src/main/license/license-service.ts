@@ -1,6 +1,6 @@
-import type { AccountStore } from '../storage/account-store'
+﻿import type { AccountStore } from '../storage/account-store'
 import type { LicenseCacheLike } from './license-cache'
-import { LicenseClient, isLicenseAllowed, type LicenseVerdict } from './license-client'
+import { isLicenseAllowed, type LicenseChecker, type LicenseVerdict } from './license-client'
 import { describeLicenseStatus, type LicenseStatus } from './license-signature'
 
 /** 未登记账号时的占位结论。 */
@@ -21,7 +21,7 @@ function missingAccount(): LicenseVerdict {
  */
 export class LicenseService {
   constructor(
-    private readonly client: LicenseClient,
+    private readonly client: LicenseChecker,
     private readonly accounts: AccountStore,
     private readonly cache: LicenseCacheLike
   ) {}
