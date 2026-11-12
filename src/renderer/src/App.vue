@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -59,6 +59,7 @@ const contextMenu = reactive({
 let unsubscribe: (() => void) | undefined
 let unsubscribeRuntime: (() => void) | undefined
 let unsubscribeScheduler: (() => void) | undefined
+let unsubscribeLicense: (() => void) | undefined
 let ticker: number | undefined
 
 const selected = computed(
@@ -716,6 +717,9 @@ onMounted(async () => {
   if (history.ok) {
     logs.value = history.data
   }
+  unsubscribeLicense = window.api.onLicenseState((status) => {
+    licenseState.value = status
+  })
   unsubscribe = window.api.onDailyEvent((entry) => {
     logs.value.push(entry)
     if (logs.value.length > 1000) {
@@ -746,6 +750,7 @@ onBeforeUnmount(() => {
   unsubscribe?.()
   unsubscribeRuntime?.()
   unsubscribeScheduler?.()
+  unsubscribeLicense?.()
   if (ticker !== undefined) {
     window.clearInterval(ticker)
   }

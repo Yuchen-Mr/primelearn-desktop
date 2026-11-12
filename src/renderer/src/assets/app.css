@@ -1,4 +1,4 @@
-/* 应用界面样式：从 App.vue 抽出，全局生效，供各子组件共用。 */
+﻿/* 应用界面样式：从 App.vue 抽出，全局生效，供各子组件共用。 */
 .app {
   display: flex;
   flex-direction: column;
@@ -1300,11 +1300,12 @@
   box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.15);
 }
 
-.statusbar .lic.bad .lic-dot {
-  background: #dc2626;
-  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.15);
+.statusbar .lic .lic-rate {
+  font-variant-numeric: tabular-nums;
+  color: #64748b;
 }
 
-.statusbar .lic.bad b {
-  color: #b91c1c;
+.statusbar .lic.ok .lic-rate {
+  color: #15803d;
+  font-weight: 600;
 }

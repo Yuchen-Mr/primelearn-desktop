@@ -14,25 +14,32 @@ const emit = defineEmits<{
   toggleRun: []
 }>()
 
-/** 授权通道名称。 */
+/** 通道名称。 */
 function channelLabel(state: LicenseStatusInfoDto | null): string {
   if (!state) {
-    return '未检测'
+    return '授权'
   }
-  return state.channel === 'db' ? '数据库直连' : 'Edge 函数'
+  return state.channel === 'db' ? '数据库' : 'Edge 函数'
 }
 
-/** 通道连通状态：绿=最近一次校验通过，红=失败，灰=未校验。 */
+/** 连接状态：绿=已连接（显示速率），灰=未连接。 */
 function channelClass(state: LicenseStatusInfoDto | null): string {
-  if (!state || state.ok === null) {
-    return 'idle'
+  return state?.connected ? 'ok' : 'idle'
+}
+
+/** 速率文案：已连接显示往返耗时，未连接显示「未连接」。 */
+function rateText(state: LicenseStatusInfoDto | null): string {
+  if (!state?.connected || state.latencyMs === null) {
+    return '未连接'
   }
-  return state.ok ? 'ok' : 'bad'
+  return state.latencyMs >= 1000
+    ? `${(state.latencyMs / 1000).toFixed(1)} s`
+    : `${state.latencyMs} ms`
 }
 
 function channelTitle(state: LicenseStatusInfoDto | null): string {
   if (!state) {
-    return '尚未进行授权校验'
+    return '正在检测授权服务'
   }
   const time = state.checkedAt
     ? new Date(state.checkedAt).toLocaleTimeString('zh-CN', { hour12: false })
@@ -47,7 +54,8 @@ function channelTitle(state: LicenseStatusInfoDto | null): string {
       >本地账号 <b>{{ accountCount }}</b> · 启用 <b>{{ enabledCount }}</b></span
     >
     <span class="item lic" :class="channelClass(licenseState)" :title="channelTitle(licenseState)">
-      <span class="lic-dot"></span>授权 <b>{{ channelLabel(licenseState) }}</b>
+      <span class="lic-dot"></span><b>{{ channelLabel(licenseState) }}</b>
+      <span class="lic-rate">{{ rateText(licenseState) }}</span>
     </span>
     <span class="right">
       <span class="msg">{{ message }}</span>

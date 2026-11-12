@@ -43,6 +43,8 @@ const DEFAULT_SKEW_MS = 10 * 60 * 1000
 /** 授权校验器：HTTP 与数据库两种实现共用这个接口。 */
 export interface LicenseChecker {
   check(input: LicenseCheckInput): Promise<LicenseVerdict>
+  /** 探测服务连通性；返回往返毫秒数。 */
+  ping?(): Promise<number>
 }
 
 /** 判定是否允许运行。 */
@@ -102,6 +104,16 @@ export class LicenseClient {
     this.now = options.now ?? Date.now
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.issuedSkewMs = options.issuedSkewMs ?? DEFAULT_SKEW_MS
+  }
+
+  /** 探测授权服务连通性：GET 一次，有响应即视为连通。 */
+  async ping(): Promise<number> {
+    const started = this.now()
+    await this.fetchImpl(this.options.endpoint, {
+      method: 'GET',
+      signal: AbortSignal.timeout(this.timeoutMs)
+    })
+    return this.now() - started
   }
 
   async check(input: LicenseCheckInput): Promise<LicenseVerdict> {

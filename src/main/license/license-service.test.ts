@@ -125,3 +125,44 @@ test('cached 只读缓存，不发请求', () => {
   assert.equal(verdict?.status, 'active')
   assert.equal(calls.length, 0)
 })
+
+test('ping 成功后记录耗时并标记已连接', async () => {
+  const accounts = stubAccounts([
+    { id: 'acc-1', userId: 'u-1', name: '张三', enabled: true, idCard: '110101199001011234' }
+  ])
+  const checker = {
+    check: async () => ({
+      status: 'active' as const,
+      expiresAt: Date.now() + 86_400_000,
+      verifiedAt: Date.now(),
+      offline: false,
+      message: '已授权'
+    }),
+    ping: async () => 42
+  }
+  const service = new LicenseService(checker, accounts, new MemoryCache(), 'db')
+
+  await service.ping()
+  const info = service.statusInfo()
+  assert.equal(info.channel, 'db')
+  assert.equal(info.connected, true)
+  assert.equal(info.latencyMs, 42)
+})
+
+test('ping 失败后标记未连接且耗时为空', async () => {
+  const accounts = stubAccounts([])
+  const checker = {
+    check: async () => {
+      throw new Error('never')
+    },
+    ping: async (): Promise<number> => {
+      throw new Error('down')
+    }
+  }
+  const service = new LicenseService(checker, accounts, new MemoryCache(), 'http')
+
+  await service.ping()
+  const info = service.statusInfo()
+  assert.equal(info.connected, false)
+  assert.equal(info.latencyMs, null)
+})

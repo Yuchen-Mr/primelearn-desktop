@@ -1,4 +1,4 @@
-import { Pool } from 'pg'
+﻿import { Pool } from 'pg'
 import type { LicenseStatus } from './license-signature'
 
 /** 数据库返回的原始结果。 */
@@ -19,9 +19,13 @@ export interface LicenseCheckQuery {
  * 使用只读角色 + `security definer` 函数：客户端只能问"某个身份证有没有授权"，
  * 无法读取整表、无法修改数据。
  */
-export function createPgChecker(
-  connectionString: string
-): (input: LicenseCheckQuery) => Promise<DbLicenseResult | null> {
+export interface PgChecker {
+  check(input: LicenseCheckQuery): Promise<DbLicenseResult | null>
+  /** 探测连接并返回往返耗时（毫秒）。 */
+  ping(): Promise<number>
+}
+
+export function createPgChecker(connectionString: string): PgChecker {
   const pool = new Pool({
     connectionString,
     ssl: { rejectUnauthorized: false },
@@ -30,7 +34,7 @@ export function createPgChecker(
     connectionTimeoutMillis: 10_000
   })
 
-  return async (input: LicenseCheckQuery): Promise<DbLicenseResult | null> => {
+  const check = async (input: LicenseCheckQuery): Promise<DbLicenseResult | null> => {
     const result = await pool.query<{ r: { status: string; expiresAt: string | null } }>(
       'select public.license_check($1, $2, $3) as r',
       [input.idCard, input.userId, input.userName]
@@ -44,4 +48,12 @@ export function createPgChecker(
     const expiresAt = row.expiresAt ? Date.parse(row.expiresAt) : null
     return { status, expiresAt: Number.isNaN(expiresAt) ? null : expiresAt }
   }
+
+  const ping = async (): Promise<number> => {
+    const started = Date.now()
+    await pool.query('select 1')
+    return Date.now() - started
+  }
+
+  return { check, ping }
 }

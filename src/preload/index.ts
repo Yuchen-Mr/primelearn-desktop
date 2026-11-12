@@ -1,8 +1,9 @@
-import { contextBridge, ipcRenderer } from 'electron'
+﻿import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import {
   ACCOUNT_CHANNELS,
   LICENSE_CHANNELS,
+  LICENSE_STATE_CHANNEL,
   LOGS_CHANNELS,
   RUNTIME_CHANNEL,
   SCHEDULER_CHANNELS,
@@ -124,6 +125,16 @@ const api = {
     }
   },
   /** 订阅调度开始/停止状态；返回取消订阅函数。 */
+  /** 订阅授权服务状态（连接速率）。 */
+  onLicenseState: (callback: (status: LicenseStatusInfoDto) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: LicenseStatusInfoDto): void => {
+      callback(status)
+    }
+    ipcRenderer.on(LICENSE_STATE_CHANNEL, listener)
+    return () => {
+      ipcRenderer.removeListener(LICENSE_STATE_CHANNEL, listener)
+    }
+  },
   onSchedulerState: (callback: (status: SchedulerStatusDto) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: SchedulerStatusDto): void => {
       callback(status)

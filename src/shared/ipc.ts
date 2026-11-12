@@ -1,4 +1,4 @@
-/** 主进程与渲染层之间的通用 IPC 返回结构。 */
+﻿/** 主进程与渲染层之间的通用 IPC 返回结构。 */
 export interface IpcSuccess<T> {
   ok: true
   data: T
@@ -344,6 +344,10 @@ export const ACCOUNT_CHANNELS = {
 export interface LicenseStatusInfoDto {
   /** 校验通道：数据库直连 / Edge Function。 */
   channel: 'db' | 'http'
+  /** 是否连得上授权服务。 */
+  connected: boolean
+  /** 往返耗时（毫秒）；未连接为 null。 */
+  latencyMs: number | null
   /** 最近一次校验是否通过；从未校验过为 null。 */
   ok: boolean | null
   message: string
@@ -357,6 +361,9 @@ export interface LicenseApi {
 export const LICENSE_CHANNELS = {
   status: 'license:status'
 } as const
+
+/** 主进程推送的授权服务状态事件。 */
+export const LICENSE_STATE_CHANNEL = 'license:state'
 
 /** 主进程推送的单账号运行状态事件。 */
 export const RUNTIME_CHANNEL = 'daily:runtime'

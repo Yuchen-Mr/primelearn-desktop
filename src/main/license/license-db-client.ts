@@ -1,4 +1,4 @@
-import type { LicenseCacheLike } from './license-cache'
+﻿import type { LicenseCacheLike } from './license-cache'
 import {
   applyLicenseFallback,
   isSameLocalDay,
@@ -12,6 +12,8 @@ import { describeLicenseStatus } from './license-signature'
 export interface DbLicenseClientOptions {
   /** 实际查询函数；测试时可注入假实现。 */
   query: (input: LicenseCheckInput) => Promise<DbLicenseResult | null>
+  /** 连接探测；返回往返毫秒数。 */
+  ping?: () => Promise<number>
   cache: LicenseCacheLike
   now?: () => number
 }
@@ -29,6 +31,14 @@ export class DbLicenseClient implements LicenseChecker {
   constructor(options: DbLicenseClientOptions) {
     this.options = options
     this.now = options.now ?? Date.now
+  }
+
+  /** 探测数据库连通性；不可用时抛错。 */
+  async ping(): Promise<number> {
+    if (!this.options.ping) {
+      throw new Error('no ping')
+    }
+    return this.options.ping()
   }
 
   async check(input: LicenseCheckInput): Promise<LicenseVerdict> {

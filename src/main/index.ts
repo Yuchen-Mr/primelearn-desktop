@@ -32,6 +32,7 @@ import { registerLogsIpc } from './ipc/logs'
 import { registerSettingsIpc, type BankReader, type ReadingReader } from './ipc/settings'
 import { ensureExamBank } from './platform/bank-switch'
 import {
+  LICENSE_STATE_CHANNEL,
   RUNTIME_CHANNEL,
   SCHEDULER_STATE_CHANNEL,
   type DailyLogDto,
@@ -714,9 +715,11 @@ app.whenReady().then(() => {
   // 授权校验：优先用数据库直连（pooler 可达），否则回退到 Edge Function
   const licenseCache = new LicenseCache(join(dataDir, 'license-cache.json'))
   const licenseDb = readLicenseDbConfig(join(app.getAppPath(), 'resources'))
-  const licenseChecker: LicenseChecker = licenseDb
+  const pgChecker = licenseDb ? createPgChecker(licenseDb.connectionString) : null
+  const licenseChecker: LicenseChecker = pgChecker
     ? new DbLicenseClient({
-        query: createPgChecker(licenseDb.connectionString),
+        query: pgChecker.check,
+        ping: pgChecker.ping,
         cache: licenseCache
       })
     : new LicenseClient({
@@ -740,6 +743,21 @@ app.whenReady().then(() => {
   registerAccountIpc(accounts, getBaseUrl, dataDir, runtime, license)
   registerLogsIpc(logStore)
   registerLicenseIpc(license)
+  // 授权服务连通性探测：启动时一次，之后每 30 秒一次；结果推给界面
+  const pushLicenseStatus = (): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(LICENSE_STATE_CHANNEL, license.statusInfo())
+    }
+  }
+  const pingLicense = async (): Promise<void> => {
+    await license.ping()
+    pushLicenseStatus()
+  }
+  void pingLicense()
+  const licensePingTimer = setInterval(() => {
+    void pingLicense()
+  }, 30_000)
+  licensePingTimer.unref?.()
 
   /** 用第一个启用账号建一个已登录客户端；设置页读取题库/试卷共用。 */
   const loginFirstAccount = async (): Promise<{

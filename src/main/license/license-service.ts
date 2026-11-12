@@ -1,4 +1,4 @@
-import type { AccountStore } from '../storage/account-store'
+﻿import type { AccountStore } from '../storage/account-store'
 import type { LicenseCacheLike } from './license-cache'
 import { isLicenseAllowed, type LicenseChecker, type LicenseVerdict } from './license-client'
 import { describeLicenseStatus, type LicenseStatus } from './license-signature'
@@ -23,6 +23,9 @@ export class LicenseService {
   private lastOk: boolean | null = null
   private lastMessage = ''
   private lastCheckedAt: number | null = null
+  /** 最近一次连通探测耗时；null 表示未连上或未探测。 */
+  private latencyMs: number | null = null
+  private connected = false
 
   constructor(
     private readonly client: LicenseChecker,
@@ -34,20 +37,39 @@ export class LicenseService {
   /** 供状态栏展示的通道与最近结果。 */
   statusInfo(): {
     channel: 'db' | 'http'
+    connected: boolean
+    latencyMs: number | null
     ok: boolean | null
     message: string
     checkedAt: number | null
   } {
     return {
       channel: this.channel,
+      connected: this.connected,
+      latencyMs: this.latencyMs,
       ok: this.lastOk,
       message: this.lastMessage,
       checkedAt: this.lastCheckedAt
     }
   }
 
+  /** 探测一次连通性并记录耗时；失败则标记未连接。 */
+  async ping(): Promise<void> {
+    if (!this.client.ping) {
+      return
+    }
+    try {
+      this.latencyMs = await this.client.ping()
+      this.connected = true
+    } catch {
+      this.latencyMs = null
+      this.connected = false
+    }
+  }
+
   private remember(verdict: LicenseVerdict): LicenseVerdict {
     this.lastOk = verdict.status === 'active'
+    this.connected = verdict.status !== 'unreachable'
     this.lastMessage = verdict.message
     this.lastCheckedAt = verdict.verifiedAt
     return verdict
