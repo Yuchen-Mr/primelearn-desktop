@@ -676,9 +676,9 @@ button {
 }
 
 .log {
-  display: grid;
-  grid-template-columns: 142px 76px minmax(0, 1fr);
-  gap: var(--space-md);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   padding: 3px 6px;
   border-radius: 6px;
   font-size: 11.5px;
@@ -690,10 +690,14 @@ button {
 }
 
 .log-time {
+  flex: none;
+  width: 142px;
   color: var(--color-muted-foreground);
 }
 
 .log-who {
+  flex: none;
+  max-width: 120px;
   color: var(--color-foreground);
   font-weight: 600;
   overflow: hidden;
@@ -702,6 +706,8 @@ button {
 }
 
 .log-text {
+  flex: 1;
+  min-width: 0;
   color: var(--color-foreground);
 }
 
