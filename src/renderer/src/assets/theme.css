@@ -1,4 +1,4 @@
-﻿/* ============================================================================
+/* ============================================================================
  * PrimeLearn 主题层（第一版青绿 · 双栏 + 底部日志）
  *
  * 配色：第一版设计（青绿 #0D9488 / 薄荷底 #F0FDFA / 橙 CTA #EA580C）
@@ -677,7 +677,7 @@ button {
 
 .log {
   display: grid;
-  grid-template-columns: 64px 76px minmax(0, 1fr);
+  grid-template-columns: 142px 76px minmax(0, 1fr);
   gap: var(--space-md);
   padding: 3px 6px;
   border-radius: 6px;

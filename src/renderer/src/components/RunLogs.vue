@@ -17,7 +17,11 @@ const warnCount = computed(() => props.logs.filter((entry) => entry.level === 'w
 const errorCount = computed(() => props.logs.filter((entry) => entry.level === 'error').length)
 
 function formatLogTime(at: number): string {
-  return new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
 /** 距底部 24px 内视为跟随最新日志。 */

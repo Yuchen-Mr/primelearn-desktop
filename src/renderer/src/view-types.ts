@@ -1,4 +1,4 @@
-﻿import type { AccountDto } from '../../shared/ipc'
+import type { AccountDto } from '../../shared/ipc'
 
 /** 状态胶囊。 */
 export interface StatusPill {
@@ -80,6 +80,8 @@ export interface DetailView {
   runtimeMessage: string
   lastLoginText: string
   lastResult: string
+  /** 上次结果（带日期），用于详情键值展示。 */
+  lastResultText: string
   userId: string
   progressTime: string
 }

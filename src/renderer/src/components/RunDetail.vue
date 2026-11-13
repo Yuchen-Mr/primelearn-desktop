@@ -166,8 +166,8 @@ function statusClass(cls: string): string {
         <dl class="kv">
           <dt>最后校验</dt>
           <dd>{{ view.lastLoginText }}</dd>
-          <dt>最近结果</dt>
-          <dd>{{ view.lastResult }}</dd>
+          <dt>上次结果</dt>
+          <dd>{{ view.lastResultText }}</dd>
           <dt>平台 ID</dt>
           <dd>{{ view.userId }}</dd>
           <dt>进度更新</dt>

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -493,6 +493,7 @@ const detailView = computed<DetailView | null>(() => {
       runtimeMessage: runtime.message,
       lastLoginText: '',
       lastResult: '',
+      lastResultText: '—',
       userId: '',
       progressTime: ''
     }
@@ -519,6 +520,13 @@ const detailView = computed<DetailView | null>(() => {
       ? new Date(account.lastLoginAt).toLocaleString('zh-CN', { hour12: false })
       : '未校验',
     lastResult: account.lastResult || '—',
+    lastResultText: account.lastResult
+      ? `${account.lastResult}${
+          account.lastLoginAt
+            ? `（${new Date(account.lastLoginAt).toLocaleDateString('zh-CN')}）`
+            : ''
+        }`
+      : '—',
     userId: account.userId || '—',
     progressTime: progressTimeOf(account.id)
   }
@@ -661,6 +669,11 @@ function statusOf(account: AccountDto): { cls: string; text: string } {
 
   if (!account.enabled) {
     return { cls: 'idle', text: '已停用' }
+  }
+
+  // 今天还没有进度快照 → 说明今天还没跑过，不能沿用昨天的「已完成」
+  if (!progressByAccount.value.has(account.id)) {
+    return { cls: 'idle', text: '未运行' }
   }
 
   if (runtime?.status === 'completed' || account.lastResult === '完成') {
