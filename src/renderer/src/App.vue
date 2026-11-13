@@ -501,6 +501,7 @@ const detailView = computed<DetailView | null>(() => {
       lastLoginText: '',
       lastResult: '',
       lastResultText: '—',
+      licenseText: '—',
       userId: '',
       progressTime: ''
     }
@@ -527,6 +528,7 @@ const detailView = computed<DetailView | null>(() => {
       ? new Date(account.lastLoginAt).toLocaleString('zh-CN', { hour12: false })
       : '未校验',
     lastResult: account.lastResult || '—',
+    licenseText: describeAccountLicense(account),
     lastResultText: account.lastResult
       ? `${account.lastResult}${
           account.lastLoginAt
@@ -645,6 +647,29 @@ function onSettingsSaved(settings: ExamSettingsDto): void {
   showSettings.value = false
   // 平台地址可能刚被填写，刷新可用状态
   void refreshScheduler()
+}
+
+/** 本账号授权说明（有效期按账号各自不同）。 */
+function describeAccountLicense(account: AccountDto): string {
+  const license = account.license
+  if (!license) {
+    return '未校验'
+  }
+  const date = license.expiresAt ? new Date(license.expiresAt).toLocaleDateString('zh-CN') : ''
+  switch (license.status) {
+    case 'active':
+      return date ? `有效至 ${date}${license.offline ? '（离线核验）' : ''}` : '已授权'
+    case 'expired':
+      return date ? `已于 ${date} 到期` : '已到期'
+    case 'revoked':
+      return '已撤销'
+    case 'unreachable':
+      return '授权服务不可达'
+    case 'invalid':
+      return '授权校验异常'
+    default:
+      return '未授权'
+  }
 }
 
 function statusOf(account: AccountDto): { cls: string; text: string } {

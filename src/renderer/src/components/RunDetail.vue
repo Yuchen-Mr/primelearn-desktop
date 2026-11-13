@@ -168,6 +168,8 @@ function statusClass(cls: string): string {
           <dd>{{ view.lastLoginText }}</dd>
           <dt>上次结果</dt>
           <dd>{{ view.lastResultText }}</dd>
+          <dt>授权</dt>
+          <dd>{{ view.licenseText }}</dd>
           <dt>平台 ID</dt>
           <dd>{{ view.userId }}</dd>
           <dt>进度更新</dt>

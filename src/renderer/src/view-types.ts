@@ -82,6 +82,8 @@ export interface DetailView {
   lastResult: string
   /** 上次结果（带日期），用于详情键值展示。 */
   lastResultText: string
+  /** 本账号授权信息（有效期等），与状态栏的全局延迟无关。 */
+  licenseText: string
   userId: string
   progressTime: string
 }

@@ -99,6 +99,7 @@ const total = computed(() => props.rows.length)
         class="acct-row"
         type="button"
         :aria-selected="row.account.id === selectedId"
+        :title="row.account.license?.message || ''"
         :class="{ 'is-dead': !row.account.enabled }"
         @click="emit('select', row.account.id)"
         @keydown.enter.prevent="emit('select', row.account.id)"
