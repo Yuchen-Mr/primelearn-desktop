@@ -1,4 +1,4 @@
-﻿import {
+import {
   app,
   shell,
   BrowserWindow,
@@ -800,6 +800,18 @@ app.whenReady().then(() => {
     pushLicenseStatus()
   }
   void pingLicense()
+  // 启动时做一次授权校验（刷新状态栏「最近校验」），之后每 6 小时一次
+  const runLicenseCheck = async (): Promise<void> => {
+    try {
+      await license.checkAll()
+    } catch {
+      // 校验失败不阻断启动，状态栏会显示失败原因
+    }
+    pushLicenseStatus()
+  }
+  void runLicenseCheck()
+  const licenseCheckTimer = setInterval(() => void runLicenseCheck(), 6 * 60 * 60 * 1000)
+  licenseCheckTimer.unref?.()
   const licensePingTimer = setInterval(() => {
     void pingLicense()
   }, 30_000)

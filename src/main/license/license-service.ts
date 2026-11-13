@@ -1,4 +1,4 @@
-﻿import type { AccountStore } from '../storage/account-store'
+import type { AccountStore } from '../storage/account-store'
 import type { LicenseCacheLike } from './license-cache'
 import { isLicenseAllowed, type LicenseChecker, type LicenseVerdict } from './license-client'
 import { describeLicenseStatus, type LicenseStatus } from './license-signature'

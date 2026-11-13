@@ -44,10 +44,22 @@ function channelTitle(state: LicenseStatusInfoDto | null): string {
   if (!state) {
     return '正在检测授权服务'
   }
-  const time = state.checkedAt
-    ? new Date(state.checkedAt).toLocaleTimeString('zh-CN', { hour12: false })
-    : '未校验'
-  return `${state.message || '未校验'}（${time}）`
+  const parts = [state.channel === 'db' ? '数据库直连' : 'Edge 函数']
+  if (state.connected && state.latencyMs !== null && state.latencyMs !== undefined) {
+    parts.push(
+      `延迟 ${state.latencyMs >= 1000 ? `${(state.latencyMs / 1000).toFixed(1)} s` : `${state.latencyMs} ms`}`
+    )
+  }
+  if (state.checkedAt) {
+    const time = new Date(state.checkedAt).toLocaleTimeString('zh-CN', { hour12: false })
+    parts.push(`最近校验 ${time}`)
+    if (state.ok === false && state.message) {
+      parts.push(state.message)
+    }
+  } else {
+    parts.push('尚未校验（开始运行或添加账号时自动校验）')
+  }
+  return parts.join(' · ')
 }
 
 function platformTitle(state: PlatformStatusInfoDto | null): string {
