@@ -60,7 +60,13 @@ function progressOf(row: AccountRow): {
   let done = 0
   for (const cell of row.tasks) {
     const match = /^(\d+)\s*\/\s*(\d+)$/.exec(cell.value.trim())
-    if (match && Number(match[1]) >= Number(match[2])) {
+    if (!match) {
+      continue
+    }
+    const current = Number(match[1])
+    const max = Number(match[2])
+    // 签到按「今日得过分」判定完成，其余按达到上限
+    if (cell.criterion === 'CheckIn' ? current > 0 : current >= max) {
       done += 1
     }
   }

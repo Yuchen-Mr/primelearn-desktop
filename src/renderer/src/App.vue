@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -344,7 +344,9 @@ const selectedBoard = computed<BoardSummary>(() => {
 
   const received =
     items.todayPoints ?? items.tasks.reduce((sum, item) => sum + Math.min(item.cur, item.max), 0)
-  const pendingTasks = items.tasks.filter((item) => item.cur < item.max).length
+  const pendingTasks = items.tasks.filter((item) =>
+    item.criterion === 'CheckIn' ? item.cur <= 0 : item.cur < item.max
+  ).length
   const gap = Math.max(0, should - received)
 
   return { should, received, gap, gapAccounts: gap > 0 ? 1 : 0, pendingTasks, hasData: true }
@@ -395,11 +397,19 @@ function runtimeOf(accountId: string): AccountRuntimeDto | null {
   return runtimeByAccount.value.get(accountId) ?? null
 }
 
+/** 阶段是否算完成：done，或「今日已完成而跳过」。 */
+function isStepDone(step: RuntimeStepDto): boolean {
+  if (step.status === 'done') {
+    return true
+  }
+  return step.status === 'skipped' && /已完成|已签到/.test(step.message)
+}
+
 function stepClass(step: RuntimeStepDto): string {
   if (step.status === 'active') {
     return 'active'
   }
-  if (step.status === 'done') {
+  if (isStepDone(step)) {
     return 'done'
   }
   if (step.status === 'failed') {
@@ -408,14 +418,11 @@ function stepClass(step: RuntimeStepDto): string {
   if (step.status === 'blocked') {
     return 'blocked'
   }
-  if (step.status === 'skipped') {
-    return 'skipped'
-  }
   return 'pending'
 }
 
 function stepNode(step: RuntimeStepDto, index: number): string {
-  if (step.status === 'done') {
+  if (isStepDone(step)) {
     return '✓'
   }
   if (step.status === 'failed') {
