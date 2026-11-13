@@ -142,6 +142,9 @@ function loadDevEnv(): void {
   }
 }
 
+/** 进程启动时间，用于打印首屏耗时。 */
+const appStartedAt = Date.now()
+
 function createWindow(): BrowserWindow {
   // 按设计原型 1440×900 打开；屏幕装不下时缩到可用区域内
   const workArea = screen.getPrimaryDisplay().workAreaSize
@@ -165,6 +168,7 @@ function createWindow(): BrowserWindow {
 
   win.on('ready-to-show', () => {
     win.show()
+    console.log(`[启动] 窗口显示（${Date.now() - appStartedAt} ms）`)
   })
 
   // 关闭隐藏到托盘：常驻后台继续调度
@@ -739,6 +743,7 @@ if (!gotSingleInstanceLock) {
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 app.whenReady().then(() => {
+  const startupStartedAt = Date.now()
   electronApp.setAppUserModelId('com.shaanmei.primelearn')
 
   app.on('browser-window-created', (_, window) => {
@@ -757,7 +762,6 @@ app.whenReady().then(() => {
   const getBaseUrl = (): string =>
     settings.get().baseUrl || (process.env.PRIMELEARN_BASE_URL?.trim() ?? '')
   const logStore = new RunLogStore(join(dataDir, 'logs'))
-  logStore.prune(settings.get().logRetentionDays)
   // 授权校验：优先用数据库直连（pooler 可达），否则回退到 Edge Function
   const licenseCache = new LicenseCache(join(dataDir, 'license-cache.json'))
   const licenseDb = readLicenseDbConfig(join(app.getAppPath(), 'resources'))
@@ -784,7 +788,6 @@ app.whenReady().then(() => {
   console.log(`[授权] 校验通道：${licenseDb ? '数据库直连' : 'Edge Function（HTTP）'}`)
   // 请求/响应报文脱敏留档（单独目录，保留 7 天）
   const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
-  httpArchive.prune(7)
   setHttpArchiveSink((entry) => httpArchive.append(entry))
   registerAccountIpc(accounts, getBaseUrl, dataDir, runtime, license)
   registerLogsIpc(logStore)
@@ -809,7 +812,6 @@ app.whenReady().then(() => {
     }
     pushLicenseStatus()
   }
-  void runLicenseCheck()
   const licenseCheckTimer = setInterval(() => void runLicenseCheck(), 6 * 60 * 60 * 1000)
   licenseCheckTimer.unref?.()
   const licensePingTimer = setInterval(() => {
@@ -832,7 +834,6 @@ app.whenReady().then(() => {
     await platformHealth.ping()
     pushPlatformStatus()
   }
-  void pingPlatform()
   const platformPingTimer = setInterval(() => {
     void pingPlatform()
   }, 30_000)
@@ -954,8 +955,12 @@ app.whenReady().then(() => {
   }
 
   mainWindow = createWindow()
-  // 窗口就绪后再探一次，确保界面能收到首次结果
+  console.log(`[启动] 窗口创建完成（${Date.now() - startupStartedAt} ms），后台任务随后执行`)
+  // 窗口优先：显示后再做磁盘清理与网络探测，避免首次启动被拖慢
+  logStore.prune(settings.get().logRetentionDays)
+  httpArchive.prune(7)
   void pingLicense()
+  void runLicenseCheck()
   void pingPlatform()
   scheduler = createDailyScheduler(
     mainWindow,
