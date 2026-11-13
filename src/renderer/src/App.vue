@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   AccountDto,
@@ -805,8 +805,14 @@ onMounted(async () => {
   unsubscribeScheduler = window.api.onSchedulerState((status) => {
     schedulerState.value = status
   })
+  let tickCount = 0
   ticker = window.setInterval(() => {
     now.value = Date.now()
+    // 运行中每 5 秒拉一次进度，避免个别阶段（如签到）没有日志事件导致界面滞后
+    tickCount += 1
+    if (tickCount % 5 === 0 && !schedulerState.value.paused) {
+      void refresh()
+    }
   }, 1000)
   window.addEventListener('click', () => {
     contextMenu.visible = false
