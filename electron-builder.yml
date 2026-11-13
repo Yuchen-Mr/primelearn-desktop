@@ -1,4 +1,4 @@
-appId: com.shaanmei.primelearn
+﻿appId: com.shaanmei.primelearn
 productName: PrimeLearn
 directories:
   buildResources: build
@@ -9,7 +9,10 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
-  - '!{docs,data,scripts,.screenshots,.trae-html-share-packages}'
+  - '!{docs,data,scripts,design-system,dist,dist-new,.screenshots,.trae-html-share-packages}'
+  - '!AGENTS.md'
+  - '!**/*.map'
+  - '!**/node_modules/*/{test,tests,__tests__,src,example,examples}/**'
 asarUnpack:
   - resources/**
 win:
