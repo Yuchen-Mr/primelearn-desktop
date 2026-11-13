@@ -336,14 +336,21 @@ const selectedBoard = computed<BoardSummary>(() => {
     .reduce((sum, item) => sum + item.max, 0)
   const signTask = items.tasks.find((item) => item.criterion === 'CheckIn')
   const totalMax = items.tasks.reduce((sum, item) => sum + item.max, 0)
-  const days = items.consecutiveSignDays
-  const should =
-    signTask && days !== null && days !== undefined
-      ? otherMax + Math.min(signTask.max, Math.max(1, days))
-      : totalMax
+  /** 连续签到天数（接口里的值代表"今天之前"的连续天数）。 */
+  const days = items.consecutiveSignDays ?? 0
+  const signCur = signTask?.cur ?? 0
+  // 今日签到潜力：已经签了按实际得分；没签则按「连续天数 + 今天这一天」，最少 1 分、最多签到上限。
+  const signPotential = signTask
+    ? signCur > 0
+      ? Math.min(signTask.max, signCur)
+      : Math.min(signTask.max, Math.max(1, days + 1))
+    : 0
+  const should = signTask ? otherMax + signPotential : totalMax
 
-  const received =
-    items.todayPoints ?? items.tasks.reduce((sum, item) => sum + Math.min(item.cur, item.max), 0)
+  // 桌面进度快照里的「今日积分」可能滞后（只在登录/复核时刷新），
+  // 用任务板合计兜底，保证视频/知识/单场考试完成后界面立即变化。
+  const boardSum = items.tasks.reduce((sum, item) => sum + Math.min(item.cur, item.max), 0)
+  const received = Math.max(items.todayPoints ?? 0, boardSum)
   const pendingTasks = items.tasks.filter((item) =>
     item.criterion === 'CheckIn' ? item.cur <= 0 : item.cur < item.max
   ).length
