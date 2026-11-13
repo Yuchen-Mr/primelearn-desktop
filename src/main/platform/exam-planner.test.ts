@@ -1,4 +1,4 @@
-﻿import { test } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   answeredQuestionCount,
@@ -83,7 +83,7 @@ test('planExamRound 按积分/时长缺口规划 4 场', () => {
   assert.ok(plan)
   assert.deepEqual(
     plan.sessions.map((s) => s.label),
-    ['模拟1', '模拟2', '手机1', '手机2']
+    ['模拟考试第 1 场', '模拟考试第 2 场', '手机考试第 1 场', '手机考试第 2 场']
   )
   assert.equal(plan.mockGap, 8)
   assert.equal(plan.mobileGap, 16)

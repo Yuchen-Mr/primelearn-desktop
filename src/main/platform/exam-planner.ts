@@ -205,7 +205,8 @@ export function planExamRound(
   let mobileIndex = 0
   const pointCount = mockNeeded + mobileNeeded
   types.forEach((type, index) => {
-    const label = type === 1 ? `模拟${(mockIndex += 1)}` : `手机${(mobileIndex += 1)}`
+    const label =
+      type === 1 ? `模拟考试第 ${(mockIndex += 1)} 场` : `手机考试第 ${(mobileIndex += 1)} 场`
     sessions.push({
       index: index + 1,
       type,

@@ -1,4 +1,4 @@
-﻿import type { PlatformClient } from './client'
+import type { PlatformClient } from './client'
 import {
   answeredQuestionCount,
   DEFAULT_EXAM_RUN_CONFIG,
@@ -582,8 +582,7 @@ export class ExamRunner {
 
       try {
         this.onProgress?.(
-          `【考试】开考 ${item.label}（第 ${index + 1}/${active.plan.sessions.length} 场，` +
-            `${item.type === 1 ? '模拟考试' : '手机考试'}）`
+          `【考试】开考 ${item.label}（第 ${index + 1}/${active.plan.sessions.length} 场）`
         )
         const ksmxid = await this.client.createExam(paper.paperId, item.type)
         const entered = await this.client.enterExam(ksmxid, item.style)
