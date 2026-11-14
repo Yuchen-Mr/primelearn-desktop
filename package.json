@@ -1,7 +1,7 @@
 {
   "name": "primelearn",
   "version": "1.0.0",
-  "description": "素质兴安全员考试平台桌面客户端：多账号每日任务自动化",
+  "description": "PrimeLearn素质兴安考试平台自动化客户端",
   "main": "./out/main/index.js",
   "author": "PrimeLearn <dev@primelearn.local>",
   "homepage": "",
