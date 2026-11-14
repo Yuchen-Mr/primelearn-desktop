@@ -62,13 +62,21 @@ function focusField(id: string): void {
 </script>
 
 <template>
-  <div class="overlay" @click.self="emit('close')">
+  <div class="overlay">
     <div class="modal add-modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
       <header class="modal-head">
         <div>
           <h2 id="add-title">添加账号</h2>
         </div>
-        <button class="close" type="button" aria-label="关闭" @click="emit('close')">✕</button>
+        <button
+          class="close"
+          type="button"
+          aria-label="关闭"
+          :disabled="props.saving"
+          @click="emit('close')"
+        >
+          ✕
+        </button>
       </header>
 
       <div class="modal-body">

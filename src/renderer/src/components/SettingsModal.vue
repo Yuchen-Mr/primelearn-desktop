@@ -643,14 +643,22 @@ async function saveSettings(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="open" class="overlay" @click.self="requestClose">
+  <div v-if="open" class="overlay">
     <div class="modal policy">
       <header class="modal-head">
         <div>
           <h2>设置</h2>
           <p>全局设置 · 保存后对所有账号生效</p>
         </div>
-        <button class="icon-btn" type="button" aria-label="关闭" @click="requestClose">✕</button>
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label="关闭"
+          :disabled="settingsSaving"
+          @click="requestClose"
+        >
+          ✕
+        </button>
       </header>
       <div class="policy-body">
         <div class="policy-panes single">
