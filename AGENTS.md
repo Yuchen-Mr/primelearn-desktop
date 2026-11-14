@@ -74,7 +74,8 @@ npm run format       # Prettier
 
 ## Git 与文件
 
-- `docs/`、`.vscode/`、`node_modules/`、`out/`、`dist/` 已被 `.gitignore` 排除。
+- `.vscode/`、`node_modules/`、`out/`、`dist/` 已被 `.gitignore` 排除。
+- `docs/` 随私有仓库提交，供内部查阅；**提交前必须脱敏**（真实身份证号、连接串、密钥、Token 一律不得入库）。
 - 不要提交构建产物、截图、临时脚本、日志、数据库文件或签名密钥。
 - 没有配置远程仓库；不要自行 push。
 - 不要新增设计文档；需要记录时先讨论。

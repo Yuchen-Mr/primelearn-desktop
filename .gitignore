@@ -43,8 +43,8 @@ test-results/
 playwright-report/
 .nyc_output/
 
-# 设计文档（本地保留，不随仓库分发）
-docs/
+# 设计文档（现随私有仓库提交；禁止放真实凭据/未脱敏身份证）
+# docs/
 
 # IDE / 系统文件
 .vscode/

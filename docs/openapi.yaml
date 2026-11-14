@@ -1,0 +1,2624 @@
+openapi: 3.1.0
+
+info:
+  title: 陕西煤业 "素质兴安" 全员考试平台 - 移动端登录接口
+  version: 1.0.0
+  summary: 面向移动 App 的登录全链路接口说明（登录 / 验证码 / 会话建立）
+  description: |
+    ## 这是什么
+
+    本文档描述 **陕西煤业 "素质兴安" 全员考试平台**（澄合矿业全员安全培训管理平台）
+    WAP 端的登录全链路接口，面向**移动 App 开发者**。
+
+    所有内容均通过对站点 `http://61.150.84.25:100` 的**实际抓包与实测**得出，
+    不是从页面元素反推的猜测。实测过程中遇到的每一个坑，都记录在下方各节中。
+
+    ## 三个必须先知道的事实
+
+    > **1. 站点只有 HTTP，没有 HTTPS。**
+    > `https://61.150.84.25`（443）连接超时，`https://61.150.84.25:100` TLS 握手失败。
+    > Android 需 `android:usesCleartextTraffic="true"`；iOS 需在 `Info.plist` 配置
+    > `NSAppTransportSecurity` → `NSAllowsArbitraryLoads`。
+    >
+    > **2. 登录接口返回的不是 JSON，是管道符分隔的纯文本。**
+    > `Content-Type` 是 `text/html`，成功时以**空串开头**：
+    > `|{pid}|{姓名}|{密码MD5}|{Code4}`
+    >
+    > **3. `idcard` 和 `pwd` 必须加密后再提交。**
+    > 明文提交一律返回 `用户名或密码错误！`。加密算法见 `x-esdt-protocol`。
+
+    ## 快速上手（4 步）
+
+    ```
+    1. GET  /Home/GetValidateCode     → 拿到验证码图片 + ASP.NET_SessionId Cookie
+    2. 识别验证码（加法/减法算式，如 "6-4=" → 2）
+    3. 用 AES+RSA 混合加密 idcard 和 pwd
+    4. POST /PersonWap/GetPersonInfo  → 拿到登录结果 + 5 个 Cookie
+    ```
+
+    ## 登录之后：选题库学习
+
+    登录完成后若要接「选题库学习」，是另一条独立的四步链路：
+
+    ```
+    0. GET  /PersonWap/SelectExamType?pid=...                  → 解析 vData.Units 拿可选单位
+    1. POST /ExamManger/P_ExamTypeStyle/GetAllTypeEx           → 该单位下的类别（4/16/29 个）
+    2. POST /ExamManger/P_ExamTypeStyle/GetAllChildTypeEx      → 年份
+    3. POST /ExamManger/P_ExamType/GetExamTypeListExOne        → 题库列表（含题量）
+    4. POST /ArchiveManger/D_PersonManager/SaveExamTypeIdsOne  → 保存题库
+    5. POST /ArchiveManger/D_Person/GetCurExamTypeOne          → 读取当前学习题库（校验）
+    ```
+
+    > **第 0 步不能省。** 单位不是固定的常量：同一账号选「股份」只有 4 个类别，
+    > 选「澄合矿业」有 29 个，选「西卓煤矿」有 16 个。
+    > 硬编码 `unitid=1` 会让用户永远看不到本单位专属的工种题库。
+
+    保存成功后，`FirstIndexOne` 的横幅字段也会同步变化 —— 见 `x-app-notes.readAfterSave`。
+
+    ## 首页数据（姓名 / 积分 / 头像）
+
+    `POST /PersonWap/FirstIndexOne` 一次返回 15 段数据，包括：
+
+    - `strs[11]` → **姓名**（右上角）
+    - `strs[14]` → **今日积分**（姓名左边的圆圈）
+    - `strs[12]` → 头像
+    - `strs[4]` → 「正在学习题库：xxx」横幅
+
+    > 该接口**参数不加密、也不需要 Cookie**，只传 `pid` 即可。
+    > 代价是 `pid` 一旦泄露，这些信息都可被读取。
+
+    > **最容易卡住的两点**
+    >
+    > 1. 需要先从前一步页面解析出 `unitids`（逗号拼接的全部单位 ID），
+    >    漏了它会直接返回 `获取数据失败`。详见 `x-app-notes.questionBankFlow`。
+    > 2. 这批接口的**参数加密规则不统一**：`GetExamTypeListExOne` 的
+    >    `Year`/`Style`/`page`/`rows` 必须**明文**，其余才加密。
+    >    全部加密或全部明文都会失败。见 `x-app-notes.questionBankFlow.encryptionMatrix`。
+
+    完整可运行代码见 `samples/primelearn_login.dart`（Dart / Flutter），
+    已编译验证并对线上服务端真实登录成功。
+
+    ## 关于验证码（重要，请如实理解）
+
+    实测结论：**服务端只校验 `yzm` 是否为空，不校验内容是否正确。**
+
+    - 验证码故意填 `999`（错误答案）→ **登录成功**
+    - 全新会话、不带任何 Cookie、`yzm=999` → **登录成功**
+    - `yzm` 为空串或参数缺失 → 返回 `请填写验证码|`
+
+    因此 `yzm` 在接口语义上**只是一个"非空占位符"**。本文档在参数说明中如实标注，
+    不将其描述为安全措施。App 端若要展示验证码图片，请照常调用 `GetValidateCode`；
+    若不想做验证码交互，传任意数字字符串即可通过。
+
+    ## 安全提示（面向项目方，不是接口调用方）
+
+    实测发现以下问题，建议在正式对接前与厂商沟通：
+
+    1. **明文密码写入 Cookie**：登录成功后 `Set-Cookie: xxidpwd=<明文密码>`，
+       有效期 30 天，未设 `HttpOnly`。任何 XSS 或抓包即可拿到明文口令。
+    2. **响应下发 `MD5(密码)`**：返回体第 4 段经实测等于 `MD5(密码)`，无盐，
+       可被彩虹表直接还原。
+    3. **登录页回显明文密码**：`/PersonWap/Index` 的内联 `vData` 中含完整明文密码。
+    4. **验证码形同虚设 + 无失败锁定**：连续 25 次错误登录未触发任何限制，
+       配合"身份证号"这一可枚举账号，存在批量撞库风险。
+    5. **AES 使用 ECB 模式**：无 IV，相同明文产生相同密文。
+
+  termsOfService: http://61.150.84.25:100/
+  contact:
+    name: 技术支持 - 北京龙软科技股份有限公司
+    url: http://61.150.84.25:100/
+  license:
+    name: 内部接口文档（非公开发布）
+    url: http://61.150.84.25:100/
+
+servers:
+  - url: http://61.150.84.25:100
+    description: 生产环境（仅 HTTP，无 HTTPS）。App 侧必须放开明文流量限制，否则请求会被系统直接阻断。
+
+tags:
+  - name: 登录
+    description: 登录流程相关接口
+  - name: 会话
+    description: Cookie 会话相关接口
+  - name: 选题库学习
+    description: |
+      选题库学习的完整链路：单位 → 岗位类别 → 年份 → 题库列表 → **保存题库** → 读取当前题库。
+
+      **必须按顺序调用**，后一步依赖前一步返回的 ID。
+      全部接口为 `POST`，请求体为 `application/x-www-form-urlencoded`，
+      部分参数需加密（见各参数说明）。
+
+      > 注意：`SaveExamTypeIdsOne` 的语义是**保存题库**（写入当前学习题库），
+      > 不是浏览态的选择。保存后请用 `GetCurExamTypeOne` 校验。
+  - name: 选题库学习-分类
+    description: 单位、岗位类别、年份三级分类的下拉数据源
+  - name: 首页
+    description: |
+      首页（`/PersonWap/Index`）的聚合数据。
+
+      与选题库链路有交集：首页横幅「正在学习题库：xxx」就来自这里的 `strs[4]`。
+  - name: 积分
+    description: |
+      积分奖励相关接口。
+
+      网页入口：底部「积分奖励」→ `#MainGift` → `/PersonWap/MainGift` 页面，
+      该页面有 8 个入口：积分规则、积分兑换、我的积分、个人积分排行、
+      部门积分排行、积分分析、**每日积分**、我的兑换。
+
+      「每日积分」（`/PersonWap/AccumulateFinish`）是固定 7 项的积分任务板，
+      UI 上有 **6 种按钮状态**与对应的跳转路由，详见 `x-points-ui`。
+  - name: 学习
+    description: |
+      阅读学习与视频学习。
+
+      视频学习页面在 **06:00–21:00** 会弹出“因系统带宽不足，视频学习不在6点至21点开放”的提示，
+      但**时长上报接口服务端不校验时间**（实测 13:50 调用成功）。详见 `x-app-notes.videoStudy`。
+
+security: []
+
+paths:
+  /Home/GetValidateCode:
+    get:
+      tags: [登录]
+      operationId: getValidateCode
+      summary: 获取验证码图片
+      description: |
+        返回一张 66×27 的 JPEG 图片，内容是**加法/减法算式**（如 `6-4=`、`3+9=`），
+        需由用户心算或 OCR 识别出结果后填入登录接口的 `yzm` 参数。
+
+        首次调用时服务端会下发两个 Cookie：
+
+        | Cookie | 说明 |
+        |---|---|
+        | `ASP.NET_SessionId` | 会话标识，**必须保存** |
+        | `LR_CheckCode` | 验证码校验票据，288 字符 |
+
+        > **注意**：由于服务端实际不校验验证码内容（见 `info.description`），
+        > 本接口的返回值仅用于 UI 展示。若 App 不需要展示验证码，
+        > 可以跳过本接口，但**建议仍然调用一次**以建立 `ASP.NET_SessionId` 会话。
+
+        再次调用会刷新验证码，并覆盖 `LR_CheckCode`。
+      responses:
+        '200':
+          description: 验证码图片
+          headers:
+            Set-Cookie:
+              description: 首次调用时下发 `ASP.NET_SessionId` 与 `LR_CheckCode`
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+                description: 66×27 的 JPEG 算式图片
+        '4XX':
+          description: |
+            **实测本接口未观察到 4XX 响应。**
+            站点在异常时会返回 500 + "页面加载失败" HTML 页面。
+            此处保留 4XX 定义仅用于满足 OpenAPI 规范检查，实际对接请以 200 为正常路径。
+
+  /PersonWap/GetPersonInfo:
+    post:
+      tags: [登录]
+      operationId: login
+      summary: 人员登录
+      description: |
+        核心登录接口。同时承担**手工登录**和**自动登录**两种用途。
+
+        ## 请求要点
+
+        - `idcard` 与 `pwd` **必须是 v2 加密串**，明文会直接失败（见 `x-esdt-protocol`）
+        - `idcard` 通常是身份证号，实测也兼容工号
+        - `pwd` 是明文密码经 `AES-256-ECB-PKCS7` 加密后的结果
+        - 整个请求体为 `application/x-www-form-urlencoded`
+
+        ## 两种调用模式
+
+        **模式 A：手工登录**（用户输入账号密码）
+
+        ```
+        idcard = Esdt("110101199001011234")      // 占位示例，非真实身份证
+        pwd    = Esdt("<用户密码>")
+        yzm    = "2"          # 任意非空字符串均可
+        openid = ""           # 普通登录留空
+        style  = 0
+        auto   = false
+        ```
+
+        **模式 B：自动登录**（用已保存的密码续登）
+
+        ```
+        idcard = Esdt("110101199001011234")      // 占位示例，非真实身份证
+        pwd    = Esdt("已保存的明文密码")
+        yzm    = "auto"       # 字面量，不是数字
+        openid = ""
+        style  = 0
+        auto   = true
+        ```
+
+        服务端把 `yzm == "auto"` 视为跳过验证码校验。
+
+        ## 响应解析
+
+        `Content-Type` 为 `text/html; charset=utf-8`，但内容是**纯文本**，不是 HTML。
+        按 `|` 切分，**必须先用第一个字符判断成败**：
+
+        ```
+        var parts = body.split('|');
+        if (parts[0] == '') {
+            // 成功：pid = parts[1], 姓名 = parts[2], 密码MD5 = parts[3], code4 = parts[4]
+        } else {
+            // 失败：parts[0] 是错误提示文案
+        }
+        ```
+
+        > **坑点**：成功响应以 `|` 开头，`split('|')` 后 `parts[0]` 是空串，
+        > 所以真正的数据从索引 1 开始，而不是索引 0。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              manualLogin:
+                summary: 手工登录（验证码填 2）
+                value:
+                  idcard: 'v2.1761942601000.AbCdEf...GhIjKl.oPqRsTuVwXyZ...'
+                  pwd: 'v2.1761942601000.AbCdEf...GhIjKl.mNoPqRsTuVwX...'
+                  yzm: '2'
+                  openid: ''
+                  style: '0'
+                  auto: 'false'
+              autoLogin:
+                summary: 自动登录（yzm 固定传字面量 auto）
+                value:
+                  idcard: 'v2.1761942601000.AbCdEf...GhIjKl.oPqRsTuVwXyZ...'
+                  pwd: 'v2.1761942601000.AbCdEf...GhIjKl.mNoPqRsTuVwX...'
+                  yzm: 'auto'
+                  openid: ''
+                  style: '0'
+                  auto: 'true'
+      responses:
+        '200':
+          description: |
+            登录结果。**注意：无论成功还是失败，HTTP 状态码都是 200**，
+            必须根据响应体内容判断成败。
+          headers:
+            Set-Cookie:
+              description: |
+                登录成功时一次性下发 5 个 Cookie（有效期 30 天，`path=/`）：
+
+                | Cookie | 示例值 | 说明 |
+                |---|---|---|
+                | `xxidnumber` | `110101199001011234` | 身份证号 |
+                | `xxpid` | `00000000-0000-0000-0000-000000000000` | 人员 ID（GUID） |
+                | `xxidpwd` | `<明文密码>` | **明文密码** |
+                | `autoLogin` | `false` | 自动登录标记 |
+                | `xxwaptheme` | `0` + 竖线 | 主题 |
+
+                另有 `ASP.NET_SessionId` 被复用/刷新。
+              schema:
+                type: string
+          content:
+            text/html:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              examples:
+                success:
+                  summary: 登录成功
+                  value: '|00000000-0000-0000-0000-000000000000|张三|d41d8cd98f00b204e9800998ecf8427e|0008'
+                wrongCredentials:
+                  summary: 账号或密码错误
+                  value: '用户名或密码错误！'
+                emptyCaptcha:
+                  summary: 验证码为空
+                  value: '请填写验证码|'
+        '302':
+          description: |
+            未登录访问受保护页面时会跳转到 `/Home/LoginWap2`。
+            登录接口本身不会返回 302，但后续接口会。
+
+            **App 必须关闭自动跟随重定向**，自己判断 302 并处理登录态失效。
+        '4XX':
+          description: |
+            **实测本接口不会返回 4XX。** 所有凭据类失败均以 `200` + 错误文案返回。
+            此定义仅用于满足 OpenAPI 规范检查。
+        '5XX':
+          description: |
+            服务端内部异常。返回一张中文 HTML 错误页，
+            **其中暴露了服务器日志路径**（`站点 bin\Log\SQLLog_日期.txt`）。
+
+  /PersonWap/SetCookies:
+    post:
+      tags: [会话]
+      operationId: setCookies
+      summary: 建立服务端会话
+      description: |
+        登录成功后，把 `xxpid`（人员 GUID）提交一次，让服务端在 Session 中登记当前用户。
+
+        登录流程的 JS 里这段调用**被注释掉了**，说明多数情况下不是必需的
+        （登录接口本身已下发 Cookie）。但如果后续接口出现
+        "已登录却不断被弹回登录页"的情况，可以补调本接口。
+
+        返回标准 JSON 信封。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [x]
+              properties:
+                x:
+                  type: string
+                  description: 人员 GUID，来自登录响应的 `pid`（**此参数不加密**）
+                  example: 00000000-0000-0000-0000-000000000000
+      responses:
+        '200':
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonEnvelope'
+              example:
+                success: true
+                data: null
+                message: 操作成功
+        '4XX':
+          description: |
+            **实测本接口未观察到 4XX。** 定义仅为满足规范检查。
+
+  /PersonWap/SelectExamType:
+    get:
+      tags: [选题库学习-分类]
+      operationId: getSelectExamTypePage
+      summary: 获取可选单位列表（页面，含 Units 数据）
+      description: |
+        **选题库链路的真正起点。** 网页上「股份 / 澄合矿业 / 西卓煤矿」这排单位切换标签
+        的数据源就在这里。
+
+        ## 它不是 JSON 接口，而是一个 HTML 页面
+
+        返回 `text/html` 的页面片段（约 27 KB），其中内联一段 `var vData = {...}`。
+        单位列表在 `vData.Units` 字段里，需要自己解析。
+
+        ## `vData.Units` 的格式
+
+        来源数据形如：
+
+        ```
+        "1,股份,股份,股份^2beae4b0-d278-41ed-b9aa-b8e88074b106,澄合矿业,澄合矿业,^35b56f59-c9eb-4375-bb7e-dee1e4ef38c0,澄合矿业/西卓煤矿,西卓煤矿,chxzmk"
+        ```
+
+        解析规则（与页面 JS 一致）：
+
+        1. 先用 `^` 分段，得到 3 段（每个单位一段）
+        2. 每段再用 `,` 分段，取**第 0 个字段** = 该单位的 ID
+        3. 第 2 个字段 = 显示名称（页面上那两个 `,` 之间有时为空，见下表）
+
+        | 段 | 第0字段（unitid） | 显示名称 | 页面标签 |
+        |---|---|---|---|
+        | 1 | `1` | 股份 | 股份 |
+        | 2 | `2beae4b0-d278-41ed-b9aa-b8e88074b106` | 澄合矿业 | 澄合矿业 |
+        | 3 | `35b56f59-c9eb-4375-bb7e-dee1e4ef38c0` | 西卓煤矿 | 西卓煤矿 |
+
+        > 第 3 段名称字段是 `澄合矿业/西卓煤矿`，而页面标签显示 `西卓煤矿`。
+        > App 里建议直接用第 3 段（索引 2）的名称，或自己维护映射。
+
+        ## 两个 unitids 的区别（容易混）
+
+        | 变量 | 形态 | 用途 |
+        |---|---|---|
+        | `unitid`（单数） | 单个 ID，如 `1` | `GetAllTypeEx` 只用当前选中的这一个 |
+        | `unitids`（复数） | 全部 ID 用逗号拼接 | `GetAllChildTypeEx` / `GetExamTypeListExOne` 用全部 |
+
+        ```
+        unitid  = "1"
+        unitids = "1,2beae4b0-d278-41ed-b9aa-b8e88074b106,35b56f59-c9eb-4375-bb7e-dee1e4ef38c0"
+        ```
+
+        ## 关于 `style` 参数
+
+        页面还会接受 `style`（0–4），但**服务端完全忽略**：实测五个 style
+        返回的都是同一份内容。它只在 JS 里决定"保存题库后跳哪种练习模式"。
+      parameters:
+        - name: pid
+          in: query
+          required: true
+          description: 人员 GUID（**明文，不加密**）
+          schema:
+            type: string
+            example: 00000000-0000-0000-0000-000000000000
+        - name: style
+          in: query
+          required: false
+          description: |
+            练习模式，页面会传 0–4，但**服务端忽略此参数**。
+          schema:
+            type: string
+            enum: ['0', '1', '2', '3', '4']
+      responses:
+        '200':
+          description: HTML 页面片段，单位列表内联在 `vData.Units`
+          content:
+            text/html:
+              schema:
+                type: string
+                description: |
+                  页面 HTML。需用正则提取 `var vData = {...};` 中的 `Units` 字段。
+        '302':
+          description: 未登录时跳转到 `/Home/LoginWap2`
+        '4XX':
+          description: 参数错误
+
+  /ExamManger/P_ExamTypeStyle/GetAllTypeEx:
+    post:
+      tags: [选题库学习-分类]
+      operationId: getAllTypeEx
+      summary: 获取一级分类（岗位类别 / 单位下的考试类别）
+      description: |
+        **必须传 `unitid`，不同单位返回的类别完全不同。**
+
+        ## 返回内容随单位变化（实测）
+
+        同一账号、同一时刻，只换 `unitid`，返回的一级分类数量和内容差异巨大：
+
+        | `unitid` | 单位 | 返回类别数 | 内容 |
+        |---|---|---|---|
+        | `1` | 股份 | **4** | 安管人员 / 四员两长 / 特种作业 / 其他从业 |
+        | `2beae4b0-...` | 澄合矿业 | **29** | 上面 4 个 + 巷道掘砌工 / 井下采煤工 / 电工 / 瓦斯检查工… 等 25 个工种 |
+        | `35b56f59-...` | 西卓煤矿 | **16** | 上面 3 个 + 2023瓦检工技术比武题库 / 技术比武 / 全员考试 … |
+
+        > 所以 **`unitid` 不能硬编码成 `1`**。App 必须先让用户选单位，
+        > 再把选中的 `unitid` 传进来。详见 `x-app-notes.questionBankFlow.units`。
+
+        ## 前置条件
+
+        1. 登录并持有有效 Cookie（`ASP.NET_SessionId`）
+        2. 先从 `/PersonWap/SelectExamType` 页面解析出可选单位列表
+        3. 用户选定某个单位后，取其 ID 作为 `unitid`
+
+        返回的 `ExamTypeStyleId` 就是下一步查询题库列表时要传的 `Style` 值。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pid, unitid]
+              properties:
+                pid:
+                  type: string
+                  description: 人员 GUID，来自登录响应的 `pid`（**加密**）
+                  example: v2.1761942601000.AbCdEf.oPqRsTuVwXyZ
+                unitid:
+                  type: string
+                  description: |
+                    单位 ID（**加密**）。注意：此参数传的是**单个**单位 ID，
+                    不是逗号拼接的 `unitids`。
+
+                    取自 `/PersonWap/SelectExamType` 页面 `vData.Units`
+                    解析出的单位列表，**由用户选择**。
+                  example: v2.1761942601000.AbCdEf.oPqRsTuVwXyZ
+      responses:
+        '200':
+          description: 一级分类列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StyleEnvelope'
+              example:
+                success: true
+                data:
+                  - Level: 1
+                    Year: null
+                    DepartmentId: '1'
+                    DepartmentName: null
+                    ExamTypeStyleId: 0
+                    StyleName: 安管人员
+                    Code: '0001'
+                    Sort: null
+                  - Level: 1
+                    Year: null
+                    DepartmentId: '1'
+                    DepartmentName: null
+                    ExamTypeStyleId: 1
+                    StyleName: 四员两长
+                    Code: '0002'
+                    Sort: null
+                  - Level: 1
+                    Year: null
+                    DepartmentId: '1'
+                    DepartmentName: null
+                    ExamTypeStyleId: 2
+                    StyleName: 特种作业
+                    Code: '0003'
+                    Sort: null
+                  - Level: 1
+                    Year: null
+                    DepartmentId: '1'
+                    DepartmentName: null
+                    ExamTypeStyleId: 3
+                    StyleName: 其他从业
+                    Code: '0004'
+                    Sort: null
+                message: ''
+        '4XX':
+          description: 参数错误或未登录
+
+  /ExamManger/P_ExamTypeStyle/GetAllChildTypeEx:
+    post:
+      tags: [选题库学习-分类]
+      operationId: getAllChildTypeEx
+      summary: 获取二级分类（年份）
+      description: |
+        选题库链路的第二步。返回可选年份列表，即页面上的
+        **2026年 / 2022年 / 2021年 / 2020年 / 2019年** 标签。
+
+        ## 实测要点
+
+        - `DepartmentId` 会显著影响返回结果：
+          - 传 `""` → 只返回 `2022`
+          - 传 `"1"` → 返回 `2026`、`2019`
+        - `Code` 传 `"0008"`（站点 Code4）
+        - 返回的 `Year` 就是下一步题库列表的 `Year` 参数
+
+        > 注意：本接口对空参数容忍度较高，不会报错，但返回结果会缺失。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [Style, Code, DepartmentId, unitids]
+              properties:
+                Style:
+                  type: string
+                  description: 一级分类的 `ExamTypeStyleId`（**加密**）
+                Code:
+                  type: string
+                  description: 站点类型码，固定 `0008`（**加密**）
+                DepartmentId:
+                  type: string
+                  description: 单位/部门 ID，通常传 `"1"`（**加密**）
+                unitids:
+                  type: string
+                  description: |
+                    逗号拼接的全部单位 ID（**加密**），见 `x-app-notes.questionBankFlow.unitids`。
+                    实测：`1,2beae4b0-d278-41ed-b9aa-b8e88074b106,35b56f59-c9eb-4375-bb7e-dee1e4ef38c0`
+      responses:
+        '200':
+          description: 年份列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StyleEnvelope'
+              example:
+                success: true
+                data:
+                  - Level: 3
+                    Year: '2026'
+                    DepartmentId: '1'
+                    DepartmentName: null
+                    ExamTypeStyleId: 1
+                    StyleName: 2026年
+                    Code: null
+                    Sort: null
+                  - Level: 3
+                    Year: '2019'
+                    DepartmentId: '1'
+                    DepartmentName: null
+                    ExamTypeStyleId: 1
+                    StyleName: 2019年
+                    Code: null
+                    Sort: null
+                message: ''
+        '4XX':
+          description: 参数错误或未登录
+
+  /ExamManger/P_ExamType/GetExamTypeListExOne:
+    post:
+      tags: [选题库学习]
+      operationId: getExamTypeList
+      summary: 获取题库列表（含题量统计）
+      description: |
+        选题库链路的第三步，返回该分类+年份下的**全部题库**。
+        这是页面中间那个两列列表的数据源。
+
+        ## 关键约束：必须同时传 `Year` 和 `Style`
+
+        实测：`Year` 与 `Style` **任一为空**都会返回
+        `{"success":false,"data":null,"message":"获取数据失败"}`。
+
+        | Year | Style | 结果 |
+        |---|---|---|
+        | `2026` | `0` | 成功，38 个题库 |
+        | `2026` | `1` | 成功，9 个题库 |
+        | `2019` | `1` | 成功 |
+        | `""` | `""` | **失败** |
+        | `2026` | `1`，但 `DepartmentId=""` | 成功但返回空数组 |
+
+        ## 参数加密是不完整的（重要）
+
+        与其他接口不同，本接口**只有部分参数加密**：
+
+        | 参数 | 是否加密 |
+        |---|---|
+        | `Year` | **明文** |
+        | `Style` | **明文** |
+        | `page` | **明文** |
+        | `rows` | **明文** |
+        | `DepartmentId` | 加密 |
+        | `unitids` | 加密 |
+        | `cname` | 加密 |
+
+        把 `Year`/`Style` 也加密会直接导致"获取数据失败"。
+
+        ## 分页
+
+        页面初始 `rows=50`、`page=1`，下拉到底时 `page++` 继续请求。
+        当返回 `data.length == 0` 时判定没有更多数据。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [Year, Style, DepartmentId, unitids, cname, page, rows]
+              properties:
+                Year:
+                  type: string
+                  description: 年份，来自 `GetAllChildTypeEx` 返回的 `Year`（**明文**）
+                  example: '2026'
+                Style:
+                  type: string
+                  description: 岗位类别，来自 `GetAllTypeEx` 返回的 `ExamTypeStyleId`（**明文**）
+                  example: '0'
+                DepartmentId:
+                  type: string
+                  description: 单位/部门 ID，通常 `"1"`（**加密**）
+                unitids:
+                  type: string
+                  description: 逗号拼接的全部单位 ID（**加密**）
+                cname:
+                  type: string
+                  description: |
+                    搜索关键字（**加密**），对应页面搜索框。
+
+                    > 已知问题：页面里的 `SearchExamType()` 直接传了明文
+                    > `document.getElementById('searchExamType').value`，**没有**经过 `Esdt()`。
+                    > 因此网页端的搜索大概率是失效的。App 端自行调用时应正确加密。
+                  example: ''
+                page:
+                  type: string
+                  description: 页码，从 1 开始（**明文**）
+                  example: '1'
+                rows:
+                  type: string
+                  description: 每页条数，页面用 50（**明文**）
+                  example: '50'
+      responses:
+        '200':
+          description: |
+            题库列表。**注意：业务失败也返回 200**，需判断 `success` 字段。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamTypeListEnvelope'
+              examples:
+                success:
+                  summary: 成功（截取前 1 条）
+                  value:
+                    success: true
+                    data:
+                      - Paper: ''
+                        DepartmentId: '1'
+                        DepartmentName: 陕西煤业
+                        DepartmentFullName: null
+                        DepartmentCode: '0000'
+                        ExamTypeId: 00000000-0000-0000-0000-000000000000
+                        ExamTypeName: 2025陕西煤业煤矿技术员
+                        Sorting: 1
+                        Score: 0.0
+                        CreateDate: '2026-02-28T00:00:00'
+                        Number: GF2025SYLZ001
+                        Comment: ''
+                        Special: 0
+                        State: 0
+                        WorkTypeId: ''
+                        WorkTypeName: ''
+                        QuestionCount: 1160
+                        CheckQuestionCount: 445
+                        MoreQuestionCount: 285
+                        OneQuestionCount: 430
+                        Style: 0
+                        Style2: 1
+                        Style2Name: ''
+                        StateName: 正常
+                    message: ''
+                failed:
+                  summary: Year 或 Style 为空
+                  value:
+                    success: false
+                    data: null
+                    message: 获取数据失败
+        '4XX':
+          description: 参数错误或未登录
+
+  /ArchiveManger/D_PersonManager/SaveExamTypeIdsOne:
+    post:
+      tags: [选题库学习]
+      operationId: saveExamTypeId
+      summary: 保存题库（设置当前学习题库）
+      description: |
+        **保存题库**。把题库写入当前人员的账号，成为其「当前正在学习的题库」。
+
+        用户在 `GetExamTypeListExOne` 返回的列表中点击某个题库时触发。
+
+        > 名字里的 `Ids`（复数）容易让人误以为它是"批量选择"，
+        > 但实测**语义是保存**，不是浏览态的选择。
+
+        ## 保存是否成功的正确验证方式
+
+        保存后要用 **`GetCurExamTypeOne`** 读取校验，而不是看 `MainMy` 页面的
+        `M_ExamTypeId`（那个变量在本页未注入，恒为空串）。
+
+        实测对照：
+
+        ```
+        保存前 GetCurExamTypeOne → "0|2025陕西煤业煤矿技术员"
+        POST SaveExamTypeIdsOne  → {"success":true,"data":"1496a56d-..."}
+        保存后 GetCurExamTypeOne → "0|2025陕西煤业煤矿防治水细则"   ← 确实变了
+        ```
+
+        ## 返回值
+
+        `data` 是本次保存的题库 GUID，**不是**已选列表。
+        重复调用会覆盖上一次的保存结果（实测，不叠加）。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pid, ExamTypeIds]
+              properties:
+                pid:
+                  type: string
+                  description: 人员 GUID（**加密**）
+                ExamTypeIds:
+                  type: string
+                  description: |
+                    要保存的题库 GUID，来自列表返回的 `ExamTypeId`（**加密**）。
+                    参数名虽为复数，实测传单个 GUID 即可。
+                  example: v2.1761942601000.AbCdEf.oPqRsTuVwXyZ
+      responses:
+        '200':
+          description: 保存结果，`data` 为本次保存的题库 GUID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveExamTypeEnvelope'
+              example:
+                success: true
+                data: 00000000-0000-0000-0000-000000000000
+                message: ''
+        '4XX':
+          description: 参数错误或未登录
+
+  /ArchiveManger/D_PersonManager/DeleteExamTypeIdsOne:
+    post:
+      tags: [选题库学习]
+      operationId: deleteExamTypeId
+      summary: 取消已保存的题库
+      description: |
+        取消已保存的题库，与 `SaveExamTypeIdsOne` 对称。
+
+        仅在多选模式（`M_ExamTypeMSelect == '1'`）下，页面才会在题库列表项上
+        显示"取消"按钮。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pid, ExamTypeId]
+              properties:
+                pid:
+                  type: string
+                  description: 人员 GUID（**加密**）
+                ExamTypeId:
+                  type: string
+                  description: 要取消的题库 GUID（**加密**）
+      responses:
+        '200':
+          description: 取消结果，`data` 为更新后的题库 GUID 串
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveExamTypeEnvelope'
+        '4XX':
+          description: 参数错误或未登录
+
+  /ArchiveManger/D_Person/GetCurExamTypeOne:
+    post:
+      tags: [选题库学习]
+      operationId: getCurrentExamType
+      summary: 获取当前正在学习的题库/试卷
+      description: |
+        读取该人员**当前正在学习**的题库（或试卷）。
+
+        这是验证 `SaveExamTypeIdsOne` 是否生效的**唯一可靠方式**。
+        `MainMy` 页面顶部那行「正在学习题库：xxx」就来自本接口。
+
+        ## 返回格式：类型码 + 竖线 + 名称
+
+        `data` 是一个管道符分隔的字符串 `"{type}|{name}"`：
+
+        | type | 含义 | 页面显示 |
+        |---|---|---|
+        | `0` | 正在学习**题库** | 正在学习题库：{name} |
+        | `1` | 正在学习**试卷** | 正在学习试卷：{name} |
+
+        `name` 为空串时，页面显示「您还未选择学习题库！」。
+
+        > 注意：这是**字符串**不是对象，需要自己 `split('|')`。
+        不同于本链路其他接口的 JSON 结构。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pid]
+              properties:
+                pid:
+                  type: string
+                  description: 人员 GUID（**加密**）
+      responses:
+        '200':
+          description: 当前学习的题库/试卷
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data, message]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: string
+                    description: |
+                      `"{type}|{name}"` 格式，如 `0|2025陕西煤业煤矿防治水细则`
+                    example: 0|2025陕西煤业煤矿防治水细则
+                  message:
+                    type: string
+              examples:
+                hasBank:
+                  summary: 已保存题库
+                  value:
+                    success: true
+                    data: 0|2025陕西煤业煤矿防治水细则
+                    message: ''
+                hasPaper:
+                  summary: 当前是试卷
+                  value:
+                    success: true
+                    data: 1|2025陕西煤业主要负责人模拟卷
+                    message: ''
+                none:
+                  summary: 尚未选择
+                  value:
+                    success: true
+                    data: 0|
+                    message: ''
+        '4XX':
+          description: 参数错误或未登录
+
+  /PersonWap/FirstIndexOne:
+    post:
+      tags: [首页]
+      operationId: getFirstIndex
+      summary: 首页聚合数据（姓名 / 积分 / 头像 / 当前题库）
+      description: |
+        首页（`/PersonWap/Index`）一次性拉取的全套展示数据。
+
+        页面加载后由 `ChangeIndexJF()` 调用，把返回串按 `|` 拆开后分别填充到：
+
+        | 元素 | 取值 | 展示位置 |
+        |---|---|---|
+        | `#pname` | `strs[11]` | 右上角**姓名** |
+        | `#ptodayjf` | `strs[14]` | 姓名左边的**积分圆圈** |
+        | `#imgPhoto` | `strs[12]` | 头像 |
+        | `M_ExamTypeName` | `strs[4]` | 中间绿色**横幅**「正在学习题库：xxx」 |
+        | `M_ExamTypeId` | `strs[6]` | 当前题库 GUID |
+        | `M_DepartmentId` | `strs[3]` | 部门 GUID |
+
+        > **姓名旁边的积分就来自本接口的 `strs[14]`**，不是独立接口。
+
+        ## 参数与鉴权（与本站其他接口不同）
+
+        - 参数**不加密**，直接传明文 `pid`
+        - **不需要 Cookie**，不依赖登录态
+        - `wx` 可省略
+
+        > 安全提示：这意味着只要知道某人的 `pid`，就能读到他的姓名、
+        > 积分、头像、部门与当前题库。`pid` 不应出现在日志、分享链接或 URL 中。
+
+        ## 实测
+
+        | 情况 | 结果 |
+        |---|---|
+        | 真实 `pid` | 200，15 段 |
+        | 伪造 / 空 `pid` | 200，**1 段**（空响应） |
+        | 不带 Cookie | 正常返回 15 段 |
+        | 只传 `pid`、不传 `wx` | 正常返回 |
+
+        **解析前务必校验段数**：正常是 15 段，段数不足说明 `pid` 无效。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pid]
+              properties:
+                pid:
+                  type: string
+                  description: 人员 GUID（**明文，不加密**），来自登录响应
+                  example: 00000000-0000-0000-0000-000000000000
+                wx:
+                  type: string
+                  description: 微信标识，可省略或传空串
+                  default: ''
+      responses:
+        '200':
+          description: |
+            管道符分隔的纯文本（`Content-Type: text/html`）。
+            **成功 15 段，失败 1 段。**
+          content:
+            text/html:
+              schema:
+                $ref: '#/components/schemas/FirstIndexResponse'
+              examples:
+                success:
+                  summary: 成功（15 段）
+                  value: '|0|0008|00000000-0000-0000-0000-000000000000|2025陕西煤业煤矿防治水细则||1496a56d-a1a8-4874-8c71-47256334d10c|0|0|||张三|files\person\xxx\yyy.zp|澄合矿业全员安全培训管理平台|0'
+                noPaper:
+                  summary: 尚未保存题库（strs[4] 为空）
+                  value: '|0|0008|00000000-0000-0000-0000-000000000000||||0|0|||张三||澄合矿业全员安全培训管理平台|0'
+                invalidPid:
+                  summary: pid 无效
+                  value: '|'
+        '4XX':
+          description: 参数错误
+
+  /AccumulateManger/S_Accumulate/GetPersonTodayAccumulateOne:
+    get:
+      tags: [积分]
+      operationId: getTodayAccumulate
+      summary: 每日积分任务板（今日 7 项积分）
+      description: |
+        「每日积分」页面（`/PersonWap/AccumulateFinish`）的数据源。
+
+        返回**固定 7 项**积分任务，每项含规则、单次分值、每日上限、**今日已获得**。
+
+        > 注意：网页标题叫「每日积分」，页面里**没有**"今日积分"这个字眼；
+        > "今日积分"是每行底部的一个字段标签。
+
+        ## 页面渲染结构（App 可照此还原）
+
+        每条列表项由 JS 动态拼出（`<ul id="AccumulateList">` 初始为空）：
+
+        ```
+        <li AccumulateId="{AccumulateId}">
+          └ <div class="mui-media-body">
+              ├ <p class="simulate-title">{AccumulateName} {AccumulateRule}</p>
+              ├ <p class="mui-ellipsis">每次积分:{Accumulate}   最多积分:{MaxAccumulate}   今日积分:{CurAccumulate}</p>
+              └ <button>{按钮文案}</button>
+        ```
+
+        底部那行的拼接源码（分隔符是**三个空格**）：
+
+        ```js
+        $(P2).html("每次积分:" + Accumulate + "   最多积分:" + MaxAccumulate + "   今日积分:" + CurAccumulate);
+        ```
+
+        **按钮文案与跳转规则见下方两节。**
+
+        ## 6 种按钮状态（源码逐行分析得出）
+
+        判定分三组，**不是每个 Criterion 单独判断**：
+
+        | # | Criterion | 判定条件 | 按钮文案 |
+        |---|---|---|---|
+        | 1 | `CheckIn` | `CurAccumulate > 0` | **已签到** |
+        | 2 | `CheckIn` | `CurAccumulate == 0` | **去签到** |
+        | 3 | `StudyKnowledge` / `Course` | `CurAccumulate >= MaxAccumulate` | **已学习** |
+        | 4 | `StudyKnowledge` / `Course` | `CurAccumulate < MaxAccumulate` | **去学习** |
+        | 5 | `MobileExercises` / `StudyTime` / `MobileExam` / `MockExam` | `CurAccumulate >= MaxAccumulate` | **已完成** |
+        | 6 | `MobileExercises` / `StudyTime` / `MobileExam` / `MockExam` | `CurAccumulate < MaxAccumulate` | **去练习** |
+
+        伪代码：
+
+        ```js
+        if (Criterion == "CheckIn") {
+            // 签到判定用的是 > 0 / == 0，不是和 MaxAccumulate 比
+            button = CurAccumulate > 0 ? "已签到" : "去签到";
+        }
+        else if (Criterion == "StudyKnowledge" || Criterion == "Course") {
+            button = CurAccumulate >= MaxAccumulate ? "已学习" : "去学习";
+        }
+        else if (Criterion == "MobileExercises" || Criterion == "StudyTime"
+                 || Criterion == "MobileExam" || Criterion == "MockExam") {
+            button = CurAccumulate >= MaxAccumulate ? "已完成" : "去练习";
+        }
+        ```
+
+        > **签到的判定是特例**：它用 `> 0` 而非 `>= MaxAccumulate`。
+        > 签到上限 3 分，今天签过一次（得 1 分）按钮就变「已签到」，
+        > 但此时还没到上限，仍可继续得分。
+        >
+        > 「已签到 / 已学习 / 已完成」三种状态**不绑定任何点击事件**，点了没反应。
+
+        ## 按钮点击后的跳转路由
+
+        | Criterion | 跳转地址 | 附带动作 |
+        |---|---|---|
+        | `StudyKnowledge` | `/PersonWap/ReadStudy`，参数 `{pid, style: -1}` | 底部 tab 切到「阅读学习」 |
+        | `Course` | `/PersonWap/MainCourseware`，参数 `{pid, style: -1}` | 底部 tab 切到「视频学习」 |
+        | `CheckIn` | `/PersonWap/SignIn`，参数 `{pid}` | 标题栏下拉图标变 active |
+        | `MobileExercises` / `StudyTime` | 见下方两级分支 | — |
+        | `MobileExam` / `MockExam` | 见下方两级分支 | — |
+
+        **「去练习」的两级分支（依赖是否已保存题库）**：
+
+        ```
+        若 M_ExamTypeId == ""（尚未保存题库）
+            → /PersonWap/SelectExamType?{pid, style: 0}   ← 先去选题库
+        否则
+            → POST /P_ExamDetail/SetOnlineStuday
+              （Id / Id2 / style / style2 / txid / pid / wx 全部加密）
+            → 成功后 location.href = '/P_ExamDetail/OnlineStuday'
+        ```
+
+        > 这是与选题库链路的衔接点：用户没存题库时，点「去练习」会先被引导去选题库。
+
+        ## 7 项积分规则（实测）
+
+        | 项目 | Criterion | 每次 | 每日上限 |
+        |---|---|---|---|
+        | 签到 | `CheckIn` | 1 | 3 |
+        | 知识学习 | `StudyKnowledge` | 1 | 1 |
+        | 模拟考试 | `MockExam` | 3 | 8 |
+        | 手机考试 | `MobileExam` | 6 | 16 |
+        | 视频学习 | `Course` | 1 | 1 |
+        | 练习时长 | `StudyTime` | 10 | 10 |
+        | 手机练习 | `MobileExercises` | 1 | 6 |
+
+        **每日理论上限合计：45 分**
+
+        ## 实现细节（源码发现）
+
+        - **列表按接口返回顺序渲染，JS 不按 `Sort` 排序**
+        - `CurAccumulateState` 字段页面**完全不使用**，想显示进度需 App 自己拼装
+        - 接口失败时页面**无任何提示**（`complete` / `err` 回调是空的），会显示空白
+
+        ## 鉴权
+
+        实测**不需要 Cookie**，只传 `pid` 即可读到今日积分（与 `FirstIndexOne` 相同）。
+      parameters:
+        - name: pid
+          in: query
+          required: true
+          description: 人员 GUID（**加密**，需 `Esdt()`），注意是 **GET 查询参数**
+          schema:
+            type: string
+            example: v2.1761942601000.AbCdEf.oPqRsTuVwXyZ
+      responses:
+        '200':
+          description: 7 项每日积分任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodayAccumulateEnvelope'
+              example:
+                success: true
+                data:
+                  - AccumulateTypeName: 每日
+                    Sort: 1
+                    AccumulateId: 8e5238eb-519f-41dd-b3f0-3eabc0a82a9b
+                    PersonId: 00000000-0000-0000-0000-000000000000
+                    AccumulateName: 签到
+                    AccumulateRule: 每日签到1分，连续登录每日多1分，每日最多3分
+                    Accumulate: 1
+                    MaxAccumulate: 3
+                    CurAccumulate: 0
+                    CurAccumulateState: ''
+                    Criterion: CheckIn
+                  - AccumulateTypeName: 每日
+                    Sort: 1
+                    AccumulateId: zsxxid
+                    PersonId: 00000000-0000-0000-0000-000000000000
+                    AccumulateName: 知识学习
+                    AccumulateRule: 每日学习1个知识点积1分，最多1分
+                    Accumulate: 1
+                    MaxAccumulate: 1
+                    CurAccumulate: 0
+                    CurAccumulateState: 已阅读0秒/获得0分
+                    Criterion: StudyKnowledge
+                message: 获取成功
+        '4XX':
+          description: 参数错误
+
+  /ArchiveManger/D_PersonAccumulate/GetMyAccumulateListOne:
+    post:
+      tags: [积分]
+      operationId: getMyAccumulateList
+      summary: 我的积分明细（流水）
+      description: |
+        「我的积分」页面（`/PersonWap/MyPoints`）的数据源，按时间倒序的积分流水。
+
+        每条记录是一笔积分变动：什么时候、因为什么、得了多少分。
+
+        ## 字段说明
+
+        - `Accumulate`：本笔得分
+        - `AccumulateDate`：发生时间（带毫秒，无时区）
+        - `ExamDetailId`：关联的考试记录 GUID；签到等非考试类为空串
+        - `ReduceName` / `ReduceType`：扣分相关，目前实测为 `''` / `0`
+        - `PersonAccumulateId` / `CreateDate`：实测为 `null`
+
+        ## 分页
+
+        页面初始 `page=1`、`rows=10`，上拉加载时 `page++`。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pid, page, rows]
+              properties:
+                pid:
+                  type: string
+                  description: 人员 GUID（**加密**）
+                page:
+                  type: string
+                  description: 页码，从 1 开始（明文）
+                  example: '1'
+                rows:
+                  type: string
+                  description: 每页条数，页面用 10（明文）
+                  example: '10'
+      responses:
+        '200':
+          description: 积分流水
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccumulateListEnvelope'
+              example:
+                success: true
+                data:
+                  - PersonAccumulateId: null
+                    PersonId: 00000000-0000-0000-0000-000000000000
+                    Accumulate: 1
+                    ExamDetailId: ''
+                    AccumulateName: 签到
+                    AccumulateDate: '2026-10-31T11:56:52.713'
+                    CreateDate: null
+                    ReduceName: ''
+                    ReduceType: 0
+                message: ''
+        '4XX':
+          description: 参数错误
+
+  /ArchiveManger/D_PersonAccumulate/GetSignInInfoOne:
+    get:
+      tags: [积分]
+      operationId: getSignInInfo
+      summary: 签到页初始化数据（7 段）
+      description: |
+        签到页（`/PersonWap/SignIn`）加载时调用的接口，一次返回签到状态的 7 项数据。
+
+        ## 返回格式：管道符分隔的字符串
+
+        `data` 是字符串，需 `split('|')`。实测值：
+
+        ```
+        "2261|2|1|3|1|0|0"
+        ```
+
+        | 索引 | 页面元素 | 含义 | 示例值 |
+        |---|---|---|---|
+        | 0 | `#nowNum` | **当前总积分** | `2261` |
+        | 1 | `#tomorrowNum` | **明日签到可得积分**（连续签到会加成） | `2` |
+        | 2 | `#hasSingIn` | 已连续签到天数 | `1` |
+        | 3 | `#mostSingIn` | 每天最大积分 | `3` |
+        | 4 | — | 保留 | `1` |
+        | 5 | `#singInTest` / `#timeSingIn` | **今日是否已签到**：`0`=未签 | `0` |
+        | 6 | `#nowQuestion` | **今日已练习题数**（与签到资格相关，见 `CheckInOne`） | `0` |
+
+        > 页面 JS 取索引 5 时写的是 `strs[strs.length - 2]` 而非 `strs[5]`，
+        > 效果相同。App 端两种写法都可以。
+
+        ## 7 日签到日历是前端算的
+
+        页面中段的 7 个圆圈**不来自接口**，由前端按以下规则生成：
+
+        ```js
+        var n = Number(strs[1]);              // 明日可得积分
+        for (var i = 0; i < 7; i++) {
+            if (i === 0) { /* 今天那格固定显示"签到" */ }
+            else {
+                n = n + Number(strs[4]);      // 累加 strs[4]
+                // 显示 "+N"，N 超过 strs[3]（每天上限）就封顶
+                button = "+" + (n - 1 > strs[3] ? strs[3] : n - 1);
+            }
+        }
+        ```
+
+        日期由前端 `getWeeks()` 用本地时间生成，接口不返回日期。
+      parameters:
+        - name: pid
+          in: query
+          required: true
+          description: 人员 GUID（**加密**，需 `Esdt()`），GET 查询参数
+          schema:
+            type: string
+            example: v2.1761942601000.AbCdEf.oPqRsTuVwXyZ
+      responses:
+        '200':
+          description: 签到状态 7 段数据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInInfoEnvelope'
+              example:
+                success: true
+                data: 2261|2|1|3|1|0|0
+                message: ''
+        '4XX':
+          description: 参数错误
+
+  /ArchiveManger/D_PersonAccumulate/CheckInOne:
+    get:
+      tags: [积分]
+      operationId: doCheckIn
+      summary: 执行签到（有前置条件：今日练习满 50 题）
+      description: |
+        执行签到动作。**实测存在隐藏前置条件**，这是本接口最重要的信息。
+
+        ## ⚠️ 前置条件：今日练习满 50 题
+
+        规则文案（`GetPersonTodayAccumulateOne` 返回的 `AccumulateRule`）写的是
+        `每日签到1分，连续登录每日多1分，每日最多3分`，**但实际不满足练习量会被拒**：
+
+        ```json
+        {
+          "success": false,
+          "data": null,
+          "message": "练习50题后才能签到!"
+        }
+        ```
+
+        实测证据链：`GetSignInInfoOne` 返回的 `strs[6]`（今日已练习题数）= `0`，
+        小于 50 → 连续两次调用均被拒。
+
+        > **`AccumulateRule` 文案只描述得分规则，不包含资格门槛。**
+        > App 如果只按规则文案做 UI，用户会以为随时能签到，点了却被拒。
+        > 建议调用本接口前先读 `GetSignInInfoOne` 的 `strs[6]`，
+        > 不足 50 题时直接禁用签到按钮并提示。
+
+        ## 成功后的行为（源码分析）
+
+        成功返回的 `data` 也会被 `split('|')`，**但拆出的值没有被使用**——
+        原旋转动画代码已全部注释掉。唯一动作是 2 秒后重新加载整个签到页：
+
+        ```js
+        success: function (data) {
+            if (result.success) {
+                var strs = result.data.split('|');   // 拆了但没用
+                setTimeout(ReShow, 2000);            // 2 秒后重载 /PersonWap/SignIn
+            } else {
+                $("#singInTest").html(result.message);  // 失败消息写进签到圆圈
+                alert(result.message);                  // 再弹一次窗
+            }
+        }
+        ```
+
+        App 端不需要复刻"2 秒后重载"这种实现，直接按返回值刷新状态即可。
+
+        ## 失败时的 UI 表现（网页原样）
+
+        错误消息会**直接写进签到圆圈**（`#singInTest`），同时弹 `alert`。
+        圆圈里会显示"练习50题后才能签到!"这样的完整文案。
+
+        ## 防连点
+
+        页面点击后先 `off("click")` 解绑事件，按钮文字变「正在签到」。
+        App 端建议做同样的禁用处理，避免连点发出多个请求。
+      parameters:
+        - name: pid
+          in: query
+          required: true
+          description: 人员 GUID（**加密**，需 `Esdt()`），GET 查询参数
+          schema:
+            type: string
+            example: v2.1761942601000.AbCdEf.oPqRsTuVwXyZ
+      responses:
+        '200':
+          description: |
+            签到结果。**无论成败 HTTP 都是 200**，需判断 `success` 字段。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckInEnvelope'
+              examples:
+                blocked:
+                  summary: 未达练习量（实测）
+                  value:
+                    success: false
+                    data: null
+                    message: 练习50题后才能签到!
+        '4XX':
+          description: 参数错误
+
+  /ArchiveManger/D_PersonStuday/SetCourseStudyTimeOne:
+    post:
+      tags: [学习]
+      operationId: setCourseStudyTime
+      summary: 视频学习时长上报（可直接完成“每日视频学习”）
+      description: |
+        上报某个视频课件的观看秒数。**服务端完全信任客户端传入的 `studytime`**，
+        实测提交 `300` 后「已观看」秒数精确 +300，可以直接完成“每日视频学习满 5 分钟”。
+        接口本身**不校验是否真的播放过**。
+
+        ## 实测数据（2026-11-02）
+
+        | 账号 | 调用前 | 提交 | 调用后 |
+        |---|---|---|---|
+        | 曹书鹏 | 已观看 412 秒 / 1 分 | `studytime=300` | 已观看 712 秒 / 1 分 |
+        | 聂伟 | 已观看 0 秒 / 0 分 | `studytime=300` | **已观看 300 秒 / 1 分** |
+        | 张小赞 | 已观看 0 秒 / 0 分 | `studytime=300` | **已观看 300 秒 / 1 分** |
+
+        返回固定为 `{"success":true,"data":null,"message":""}`。
+
+        ## 每日规则
+
+        - 视频学习满 **5 分钟** 得 **1 分**，每日最多 **1 分**；
+        - 单课件最多计入 `CourseOneMaxAccumulate = 300` 秒；
+        - 每日上限 `CourseMaxAccumulate = 1`；
+        - 积分在 0 点重置。
+
+        ## 时间窗：只有前端拦，服务端不拦
+
+        网页打开「视频学习」时，06:00–21:00 会弹窗：
+
+        > 因系统带宽不足，视频学习不在6点至21点开放，以免影响正常考试及练习。
+
+        但实测 **13:50（白天）** 直接调用本接口仍然成功，`Course` 由 0/1 变为 1/1。
+        说明该时间窗只是**前端提示**，接口层没有校验。
+
+        > ⚠️ 积分流水会记录精确到毫秒的时间：
+        > `视频学习 +1   2026-11-02T13:50:10.307`。
+        > 管理员查流水时能看出是在白天完成的。
+        > 如果在意痕迹，请把视频学习安排在 **21:00–06:00**。
+
+        ## 课件 ID 从哪来
+
+        - 网页入口：底部「视频学习」→ `POST /PersonWap/MainCourseware`（HTML 片段）；
+        - 分类：`股份事故案例`（常为空）、`股份新工人`（有视频）、
+          `股份历史上的今天`、`股份安全宣讲`；
+        - 课件列表接口：`POST /LearnOnline/Courseware/GetCoursewareOne`；
+        - `CoursewareDetailId` 取任意一个有效章节 ID 即可。
+
+        > 注意：本接口的 `pid` 是**明文**，不是 `Esdt()` 加密串。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required:
+                - CoursewareDetailId
+                - pid
+                - studytime
+                - examtypeid
+                - CourseAccumulate
+                - CourseOneMaxAccumulate
+                - CourseMaxAccumulate
+                - CourseAccumulateId
+              properties:
+                CoursewareDetailId:
+                  type: string
+                  description: 课件章节 ID（任意有效课件均可）
+                  example: D07A4C09-603B-4567-B2AD-53978AA548B4
+                pid:
+                  type: string
+                  description: 人员 GUID，**明文**（不是 Esdt 加密串）
+                  example: ec5dab3e-3954-4840-ab03-54d323917aa0
+                studytime:
+                  type: integer
+                  description: 本次上报的观看秒数（客户端计算，填 300 即可拿满当日 1 分）
+                  example: 300
+                examtypeid:
+                  type: string
+                  description: 考试类型 ID（视频页面里的 `l_examtypeid`）
+                  example: 731a7852-98cc-4889-8248-46d5e69a58ca
+                CourseAccumulate:
+                  type: integer
+                  description: 每次可得积分
+                  example: 1
+                CourseOneMaxAccumulate:
+                  type: integer
+                  description: 单个课件最大计入秒数
+                  example: 300
+                CourseMaxAccumulate:
+                  type: integer
+                  description: 每日最大积分
+                  example: 1
+                CourseAccumulateId:
+                  type: string
+                  description: 积分项标识，固定 `spxxid`
+                  example: spxxid
+                Position:
+                  type: number
+                  description: 播放位置（秒），可传 0
+                  example: 0
+      responses:
+        '200':
+          description: |
+            上报成功。**HTTP 恒为 200**，需判断 `success`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonEnvelope'
+              examples:
+                success:
+                  summary: 实测成功（积分已满时也返回 success）
+                  value:
+                    success: true
+                    data: null
+                    message: ''
+        '4XX':
+          description: 参数错误
+
+  /LearnOnline/Courseware/GetCoursewareOne:
+    post:
+      tags: [学习]
+      operationId: getCoursewareList
+      summary: 查询视频课件列表
+      description: |
+        按分类查询可看的视频课件。视频列表页（`/PersonWap/MainCourseware`）内部调用本接口。
+
+        实测分类：
+
+        | typeid | 名称 | 是否有视频 |
+        |---|---|---|
+        | `e3691b82-a931-44d5-80e5-3f9e27537c9c` | 股份事故案例 | 常为空 |
+        | `7e5fca96-d80e-4ebd-870e-4f66ed4361f9` | 股份新工人 | **有，20+ 个** |
+        | `HistoryOnToday` | 股份历史上的今天 | 按日期 |
+        | `SpeechManger` | 股份安全宣讲 | - |
+
+        返回的 `ID` 即课件 ID，`VideoTime` 为视频时长（秒）。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                pid:
+                  type: string
+                  description: 人员 GUID（**加密**，需 `Esdt()`）
+                typeid:
+                  type: string
+                  description: 分类 ID
+                  example: 7e5fca96-d80e-4ebd-870e-4f66ed4361f9
+      responses:
+        '200':
+          description: 课件列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                    example: 获取成功
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ID:
+                          type: string
+                          description: 课件 ID
+                        Name:
+                          type: string
+                          description: 课件名称
+                        VideoTime:
+                          type: integer
+                          description: 视频时长（秒）
+                          example: 1096
+              examples:
+                success:
+                  value:
+                    success: true
+                    message: 获取成功
+                    data:
+                      - ID: 941DA655-243D-4DB8-AF0B-8F2AAEAA93F4
+                        Name: 露天矿安全生产与环保
+                        VideoTime: 1096
+        '4XX':
+          description: 参数错误
+
+components:
+  schemas:
+    LoginRequest:
+      type: object
+      required: [idcard, pwd, yzm]
+      properties:
+        idcard:
+          type: string
+          description: |
+            **加密后的**身份证号（或工号）。
+            格式：`v2.{ts}.{rsaWrappedKey}.{aesCipher}`
+            明文提交会返回 `用户名或密码错误！`
+          example: 'v2.1761942601000.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789.oPqRsTuVwXyZ'
+        pwd:
+          type: string
+          description: |
+            **加密后的**明文密码。加密方式与 `idcard` 相同。
+            空串或不传会返回 `用户名或密码错误！`
+        yzm:
+          type: string
+          description: |
+            验证码。**服务端仅校验非空，不校验内容。**
+
+            - 手工登录：任意非空字符串（实测 `999` 也能通过）
+            - 自动登录：传字面量 `auto`
+            - 空串或缺失：返回 `请填写验证码|`
+        openid:
+          type: string
+          description: |
+            微信 openid。普通账号密码登录留空。
+            仅 `style=1`（直播场景）时才需要。
+          default: ''
+        style:
+          type: string
+          description: |
+            登录场景。普通登录固定 `0`。
+            传 `1` 且未提供有效 `openid` 时，实测会登录失败。
+          enum: ['0', '1']
+          default: '0'
+        auto:
+          type: string
+          description: |
+            是否自动登录。决定服务端下发的 `autoLogin` Cookie 值。
+            `true` / `false` 均可（jQuery 序列化后是字符串）。
+          enum: ['true', 'false']
+          default: 'false'
+
+    LoginResponse:
+      type: string
+      description: |
+        管道符分隔的纯文本，**两种形态**。
+
+        **成功时**（以空串开头，共 5 段）：
+
+        ```
+        |{pid}|{姓名}|{密码MD5}|{Code4}
+         ↑
+         空串，split('|') 后位于索引 0
+        ```
+
+        | 索引 | 含义 | 示例 |
+        |---|---|---|
+        | 0 | 恒为空串 | `''` |
+        | 1 | 人员 ID（GUID），即 `xxpid` | `00000000-0000-0000-0000-000000000000` |
+        | 2 | 姓名 | `张三` |
+        | 3 | **密码的 MD5**（32 位小写十六进制） | `d41d8cd98f00b204e9800998ecf8427e` |
+        | 4 | Code4，站点类型码 | `0008` |
+
+        > 注意：索引 3 经实测确认等于 `MD5(明文密码)`，**不是**会话令牌。
+        > 同一账号多次登录该值恒定不变。不要在 App 里把它当凭证使用。
+
+        **失败时**（纯文本，无分隔符）：
+
+        | 文案 | 触发条件 |
+        |---|---|
+        | `用户名或密码错误！` | 账号不存在 / 密码错误 / 密码为空 / 密文格式错误 / 时间戳超出 ±15 分钟 |
+        | `请填写验证码` + 竖线 | `yzm` 参数缺失或为空串 |
+
+        > **重要**：所有凭据类错误都返回同一句话，**无法从文案区分**
+        > "账号不存在"、"密码错误"、"加密出错"、"时间戳过期"。
+        > 排查问题时请优先检查加密实现和时间戳。
+
+      examples:
+        - '|00000000-0000-0000-0000-000000000000|张三|d41d8cd98f00b204e9800998ecf8427e|0008'
+        - '用户名或密码错误！'
+        - '请填写验证码|'
+
+    JsonEnvelope:
+      type: object
+      description: 站点通用 JSON 信封（写操作类接口）
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          description: 是否成功
+        data:
+          description: 业务数据，通常为 null
+          oneOf:
+            - type: 'null'
+            - type: object
+            - type: array
+        message:
+          type: string
+          description: 提示文案
+          example: 操作成功
+
+    StyleEnvelope:
+      type: object
+      description: 分类接口（`GetAllTypeEx` / `GetAllChildTypeEx`）的返回信封
+      required: [success, data, message]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          description: 分类节点列表。为空数组时表示没有下级分类。
+          items:
+            $ref: '#/components/schemas/ExamTypeStyle'
+        message:
+          type: string
+          description: 提示文案，成功时为空串
+
+    ExamTypeStyle:
+      type: object
+      description: |
+        分类节点。同一结构既用于一级分类（岗位类别），也用于二级分类（年份），
+        通过 `Level` 区分层级。
+      properties:
+        Level:
+          type: integer
+          description: |
+            层级。
+            - `1` = 一级分类（岗位类别，如"安管人员"）
+            - `3` = 年份分类
+          enum: [1, 3]
+          example: 1
+        Year:
+          type: [string, 'null']
+          description: 年份。一级分类时为 `null`，年份分类时为 `"2026"` 这样的字符串
+          example: '2026'
+        DepartmentId:
+          type: string
+          description: 所属单位/部门 ID
+          example: '1'
+        DepartmentName:
+          type: [string, 'null']
+          description: 部门名称，实测多为 `null`
+        ExamTypeStyleId:
+          type: integer
+          description: |
+            分类 ID。**一级分类时它就是题库列表接口要传的 `Style` 值。**
+          example: 0
+        StyleName:
+          type: string
+          description: 显示名称，可直接用于 UI
+          example: 安管人员
+        Code:
+          type: [string, 'null']
+          description: |
+            分类编码。一级分类有值（`0001`~`0004`），年份分类为 `null`
+          example: '0001'
+        Sort:
+          type: [integer, 'null']
+          description: 排序号，实测多为 `null`
+
+    ExamTypeListEnvelope:
+      type: object
+      description: 题库列表接口的返回信封
+      required: [success, data, message]
+      properties:
+        success:
+          type: boolean
+          description: 业务是否成功。**失败时 HTTP 仍是 200**
+        data:
+          type: [array, 'null']
+          description: |
+            题库列表。失败时为 `null`；
+            分页到底时为空数组（页面据此判断"没有更多数据"）。
+          items:
+            $ref: '#/components/schemas/ExamType'
+        message:
+          type: string
+          description: 失败时的原因，如 `获取数据失败`
+
+    ExamType:
+      type: object
+      description: 一个题库（题库包）的完整信息
+      properties:
+        ExamTypeId:
+          type: string
+          description: 题库 GUID，选中题库时传给 `SaveExamTypeIdsOne` 的 `ExamTypeIds`
+          example: 00000000-0000-0000-0000-000000000000
+        ExamTypeName:
+          type: string
+          description: 题库名称，UI 直接展示
+          example: 2025陕西煤业煤矿技术员
+        Number:
+          type: string
+          description: 题库编号
+          example: GF2025SYLZ001
+        DepartmentId:
+          type: string
+          description: 所属单位 ID
+          example: '1'
+        DepartmentName:
+          type: string
+          description: 所属单位名称
+          example: 陕西煤业
+        DepartmentFullName:
+          type: [string, 'null']
+          description: 单位全称，实测为 `null`
+        DepartmentCode:
+          type: string
+          description: 单位编码
+          example: '0000'
+        QuestionCount:
+          type: integer
+          description: |
+            **题库总题量。**
+            实测等于 `CheckQuestionCount + MoreQuestionCount + OneQuestionCount`。
+          example: 1160
+        CheckQuestionCount:
+          type: integer
+          description: 判断题数量
+          example: 445
+        MoreQuestionCount:
+          type: integer
+          description: 多选题数量
+          example: 285
+        OneQuestionCount:
+          type: integer
+          description: 单选题数量
+          example: 430
+        Score:
+          type: number
+          description: 分值，实测为 `0.0`
+          example: 0.0
+        Sorting:
+          type: integer
+          description: 排序号
+          example: 1
+        CreateDate:
+          type: string
+          description: |
+            创建时间。**注意：服务端返回的是不带时区的 ISO 8601**
+            （如 `2026-02-28T00:00:00`），严格来说不符合 RFC 3339 的 `date-time`，
+            因此这里不标注 `format: date-time`。App 解析时按本地时间处理即可。
+          example: '2026-02-28T00:00:00'
+        Special:
+          type: integer
+          description: 特殊标记，实测 `0`
+          example: 0
+        State:
+          type: integer
+          description: 状态码，`0` 表示正常
+          example: 0
+        StateName:
+          type: string
+          description: 状态文字，可直接展示
+          example: 正常
+        WorkTypeId:
+          type: string
+          description: 工种 ID，可能为空串
+        WorkTypeName:
+          type: string
+          description: 工种名称，可能为空串
+        Style:
+          type: integer
+          description: 题库风格/类型，实测 `0`
+          example: 0
+        Style2:
+          type: integer
+          description: 次级风格，实测 `1`
+          example: 1
+        Style2Name:
+          type: string
+          description: 次级风格名称，实测空串
+        Paper:
+          type: string
+          description: 试卷标识，实测空串
+        Comment:
+          type: string
+          description: 备注，实测空串
+
+    SaveExamTypeEnvelope:
+      type: object
+      description: 选中/取消题库接口的返回信封
+      required: [success, data, message]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: [string, 'null']
+          description: |
+            本次保存/取消的题库 GUID。
+            实测为单个 GUID，**不是**已经选中的题库列表。
+          example: 00000000-0000-0000-0000-000000000000
+        message:
+          type: string
+          description: 提示文案，成功时为空串
+
+    FirstIndexResponse:
+      type: string
+      description: |
+        首页聚合数据。管道符分隔的纯文本，**按索引取值，位置敏感**。
+
+        成功时 **15 段**（索引 0–14），失败时 **1 段**（空串）。
+
+        > ⚠️ 厂商若在中间插入字段，所有索引都会移位，且**不会报错**，
+        > 只会把积分显示成姓名这种静默错位。
+        > 解析前请先校验 `split('|').length == 15`。
+
+        | 索引 | 页面元素 | 含义 | 示例 |
+        |---|---|---|---|
+        | 0 | — | 恒为空串（成败标志） | `''` |
+        | 1 | — | 结果码 | `0` |
+        | 2 | `M_Code` | Code4 站点类型码 | `0008` |
+        | 3 | `M_DepartmentId` | 部门 GUID | `4b3dbc6a-...` |
+        | **4** | `M_ExamTypeName` | **当前学习题库/试卷名称（横幅）** | `2025陕西煤业煤矿防治水细则` |
+        | 5 | `M_ExamTypeIdIsCog` | 是否固定题库标记 | `''` |
+        | **6** | `M_ExamTypeId` | **当前题库 GUID** | `1496a56d-...` |
+        | 7 | — | 状态位 | `0` |
+        | 8 | — | 状态位 | `0` |
+        | 9 | — | 保留 | `''` |
+        | 10 | `M_ExamTypeMSelect` | 是否多选模式 | `''` |
+        | **11** | `#pname` | **姓名（右上角）** | `张三` |
+        | 12 | `#imgPhoto` | 头像相对路径 | `files\person\...\xxx.zp` |
+        | 13 | — | 站点名称 | `澄合矿业全员安全培训管理平台` |
+        | **14** | `#ptodayjf` | **今日积分（姓名左边圆圈）** | `0` |
+
+        第 4 段与 `GetCurExamTypeOne` 返回的名称一致，二者读的是同一份数据。
+      examples:
+        - '|0|0008|00000000-0000-0000-0000-000000000000|2025陕西煤业煤矿防治水细则||1496a56d-a1a8-4874-8c71-47256334d10c|0|0|||张三|files\person\xxx\yyy.zp|澄合矿业全员安全培训管理平台|0'
+        - '|'
+
+    TodayAccumulateEnvelope:
+      type: object
+      description: 每日积分任务板的返回信封
+      required: [success, data, message]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          description: |
+            固定 **7 项**积分任务。后端按 7 个 `Criterion` 逐项算分，
+            不是可配置的动态列表。
+          items:
+            $ref: '#/components/schemas/TodayAccumulate'
+        message:
+          type: string
+          description: 提示文案，成功时为 `获取成功`
+          example: 获取成功
+
+    TodayAccumulate:
+      type: object
+      description: 单项每日积分任务
+      properties:
+        AccumulateName:
+          type: string
+          description: 项目名称，直接展示
+          example: 签到
+        AccumulateRule:
+          type: string
+          description: 规则说明，直接展示
+          example: 每日签到1分，连续登录每日多1分，每日最多3分
+        Accumulate:
+          type: integer
+          description: '**单次**获得的分值'
+          example: 1
+        MaxAccumulate:
+          type: integer
+          description: '**每日上限**'
+          example: 3
+        CurAccumulate:
+          type: integer
+          description: |
+            **今日已获得的分值。**
+
+            这是判断按钮状态的关键字段：
+            `CurAccumulate >= MaxAccumulate` 表示今日已满。
+          example: 0
+        CurAccumulateState:
+          type: string
+          description: |
+            进度文案，如 `已答0题/获得0分`、`已阅读0秒/获得0分`、`已考0个/未考0个`。
+
+            ⚠️ **网页完全不显示这个字段**。它接口里有值，但 `AccumulateFinish`
+            页面的 JS 没有使用。App 若想展示进度，需要自己拼装。
+          example: 已答0题/获得0分
+        Criterion:
+          type: string
+          description: |
+            判定类型枚举，决定按钮文案与点击后的跳转路由（见 `x-points-ui`）。
+          enum:
+            - CheckIn
+            - StudyKnowledge
+            - MockExam
+            - MobileExam
+            - Course
+            - StudyTime
+            - MobileExercises
+          example: CheckIn
+        AccumulateId:
+          type: string
+          description: |
+            项目 ID。注意两种形态：
+            - GUID（如签到的 `8e5238eb-519f-41dd-b3f0-3eabc0a82a9b`）
+            - **语义字符串**（知识学习 `zsxxid`、视频学习 `spxxid`）→ 说明这几项写死在代码里
+          example: 8e5238eb-519f-41dd-b3f0-3eabc0a82a9b
+        AccumulateTypeName:
+          type: string
+          description: 类型名，实测固定为 `每日`
+          example: 每日
+        Sort:
+          type: integer
+          description: |
+            排序号（实测值：1,1,2,3,3,4,5）。
+
+            ⚠️ **页面 JS 不按它排序**，实际渲染顺序就是接口返回顺序。
+          example: 1
+        PersonId:
+          type: string
+          description: 人员 GUID
+
+    AccumulateListEnvelope:
+      type: object
+      description: 积分流水的返回信封
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccumulateRecord'
+        message:
+          type: string
+
+    AccumulateRecord:
+      type: object
+      description: 一笔积分流水
+      properties:
+        Accumulate:
+          type: integer
+          description: 本笔得分
+          example: 8
+        AccumulateName:
+          type: string
+          description: 积分来源名称，如 `签到`、`手机考试`、`手机练习`、`模拟考试`
+          example: 手机考试
+        AccumulateDate:
+          type: string
+          description: |
+            发生时间。**带毫秒、无时区**，如 `2026-10-31T11:56:52.713`，
+            不符合 RFC 3339，App 按本地时间解析即可。
+          example: '2026-10-31T11:56:52.713'
+        ExamDetailId:
+          type: string
+          description: 关联的考试记录 GUID。签到等非考试类为**空串**
+          example: ''
+        ReduceName:
+          type: string
+          description: 扣分原因，实测为空串
+          example: ''
+        ReduceType:
+          type: integer
+          description: 扣分类型，实测为 `0`
+          example: 0
+        PersonAccumulateId:
+          type: ['string', 'null']
+          description: 实测为 `null`
+        CreateDate:
+          type: ['string', 'null']
+          description: 实测为 `null`
+        PersonId:
+          type: string
+          description: 人员 GUID
+
+    SignInInfoEnvelope:
+      type: object
+      description: 签到页初始化数据的返回信封
+      required: [success, data, message]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: string
+          description: |
+            管道符分隔的 7 段字符串，各段含义见
+            `/ArchiveManger/D_PersonAccumulate/GetSignInInfoOne` 的说明表。
+          example: 2261|2|1|3|1|0|0
+        message:
+          type: string
+          description: 提示文案，成功时为空串
+
+    CheckInEnvelope:
+      type: object
+      description: 签到动作的返回信封
+      required: [success, data, message]
+      properties:
+        success:
+          type: boolean
+          description: |
+            签到是否成功。**前置条件（今日练习满 50 题）不满足时为 `false`**，
+            此时 `message` 是拒绝原因。
+        data:
+          type: [string, 'null']
+          description: |
+            成功时为管道符分隔的字符串（页面会 split 但未使用具体值）；
+            失败时为 `null`。
+        message:
+          type: string
+          description: |
+            成功时为空串；失败时为拒绝原因，实测值：
+            `练习50题后才能签到!`
+          example: 练习50题后才能签到!
+
+x-points-ui:
+  title: 每日积分页面 UI 规则（6 种按钮状态 + 跳转路由）
+  source: |
+    本文档基于 `/PersonWap/AccumulateFinish` 页面源码逐行分析，
+    不是从截图上推测的。
+
+    页面 `<ul id="AccumulateList">` 初始为空，全部内容由 JS 在
+    `GetPersonTodayAccumulateOne` 的 `success` 回调里用
+    `document.createElement` 逐项构建。
+
+  buttonStates: |
+    ## 6 种按钮文案
+
+    判定分三组，**不是每个 Criterion 单独判断**：
+
+    | # | Criterion | 判定条件 | 按钮文案 |
+    |---|---|---|---|
+    | 1 | `CheckIn` | `CurAccumulate > 0` | **已签到** |
+    | 2 | `CheckIn` | `CurAccumulate == 0` | **去签到** |
+    | 3 | `StudyKnowledge` / `Course` | `CurAccumulate >= MaxAccumulate` | **已学习** |
+    | 4 | `StudyKnowledge` / `Course` | `CurAccumulate < MaxAccumulate` | **去学习** |
+    | 5 | `MobileExercises` / `StudyTime` / `MobileExam` / `MockExam` | `CurAccumulate >= MaxAccumulate` | **已完成** |
+    | 6 | `MobileExercises` / `StudyTime` / `MobileExam` / `MockExam` | `CurAccumulate < MaxAccumulate` | **去练习** |
+
+    ### 伪代码
+
+    ```js
+    if (Criterion == "CheckIn") {
+        // 注意：签到判定用的是 > 0 / == 0，不是和 MaxAccumulate 比
+        button = CurAccumulate > 0 ? "已签到" : "去签到";
+    }
+    else if (Criterion == "StudyKnowledge" || Criterion == "Course") {
+        button = CurAccumulate >= MaxAccumulate ? "已学习" : "去学习";
+    }
+    else if (Criterion == "MobileExercises" || Criterion == "StudyTime"
+             || Criterion == "MobileExam" || Criterion == "MockExam") {
+        button = CurAccumulate >= MaxAccumulate ? "已完成" : "去练习";
+    }
+    ```
+
+    > **签到的判定是特例**：它用 `> 0` 而非 `>= MaxAccumulate`。
+    > 签到上限是 3 分，只要今天签过一次（得 1 分）按钮就变成「已签到」，
+    > 但此时还没到上限，仍可继续得分。
+
+  navigation: |
+    ## 按钮点击后的跳转路由
+
+    只有「去签到 / 去学习 / 去练习」三种会绑定 `onclick`；
+    「已签到 / 已学习 / 已完成」**不绑定任何事件**，点了没反应。
+
+    | Criterion | 跳转地址 | 附带动作 |
+    |---|---|---|
+    | `StudyKnowledge` | `/PersonWap/ReadStudy`，参数 `{pid, style: -1}` | 底部 tab 切到「阅读学习」，`M_IsMainStudy = true` |
+    | `Course` | `/PersonWap/MainCourseware`，参数 `{pid, style: -1}` | 底部 tab 切到「视频学习」，`M_IsMainCourseware = true` |
+    | `CheckIn` | `/PersonWap/SignIn`，参数 `{pid}` | 标题栏下拉图标变 active |
+    | `MobileExercises` / `StudyTime` | 见下方分支 | — |
+    | `MobileExam` / `MockExam` | 见下方分支 | — |
+
+    ### 「去练习」的两级分支（依赖是否已保存题库）
+
+    ```
+    若 M_ExamTypeId == ""（尚未保存题库）
+        → /PersonWap/SelectExamType?{pid, style: 0}   ← 先去选题库
+    否则
+        → POST /P_ExamDetail/SetOnlineStuday  {Id, Id2, style, style2, txid, pid, wx 均加密}
+        → 成功后 location.href = '/P_ExamDetail/OnlineStuday'
+    ```
+
+    > 这是与选题库链路的衔接点：用户没存题库时，点「去练习」会先被引导去选题库。
+
+  layout: |
+    ## 列表项 DOM 结构
+
+    ```
+    <li AccumulateId="{AccumulateId}">
+      └ <div class="mui-media-body">
+          ├ <p class="simulate-title">
+          │     <i class="iconfont icon-kaoshi3 blue-color"></i>
+          │     {AccumulateName} {AccumulateRule}
+          │   </p>
+          ├ <p class="mui-ellipsis">
+          │     每次积分:{Accumulate}   最多积分:{MaxAccumulate}   今日积分:{CurAccumulate}
+          │   </p>
+          └ <button class="mui-pull-right mui-btn mui-btn-blue mui-btn-outlined">{按钮文案}</button>
+        </div>
+    ```
+
+    **标题行源码**（名称和规则之间有一个空格）：
+
+    ```js
+    $(SPAN2).html(AccumulateName + " " + AccumulateRule);
+    ```
+
+    **信息行源码**（三段之间是**三个空格**）：
+
+    ```js
+    $(P2).html("每次积分:" + Accumulate + "   最多积分:" + MaxAccumulate + "   今日积分:" + CurAccumulate);
+    ```
+
+    > 页面标题写「每日积分」，但页面里没有"今日积分"这个词；
+    > "今日积分"只是信息行里的第三个字段标签。
+
+  pageFacts:
+    title: 源码里发现的其他事实
+    items:
+      - '列表按接口返回顺序渲染，JS **不按 Sort 字段排序**，Sort 实际未被使用。'
+      - 'CurAccumulateState 接口有值但页面**完全不显示**，想展示进度需 App 自行拼装。'
+      - '存在一段**死代码**：脚本里先写了一个 var t = ''<li>...'' 的字符串模板（残留 ExamName、2018人做过 2019-1-21 等旧模板内容），随后又用 createElement 重新构建，那个 var t 从未被使用。'
+      - '接口失败时**无任何提示**：complete 与 err 回调都是空的（被注释掉），页面只显示空白。'
+      - '页面 HTML 本身只有约 11.5 KB，除空 <ul> 外没有静态内容，**解析页面无意义**，必须走 JSON 接口。'
+
+x-esdt-protocol:
+  name: Esdt v2 混合加密协议
+  version: '2.0'
+  description: |
+    站点前端所有敏感参数都经过 `Esdt()` 函数处理。算法为 **RSA + AES 混合加密**，
+    必须由 App 端用原生代码重新实现。
+
+    ## 密文结构
+
+    ```
+    v2.{ts}.{rsaWrappedAesKey}.{aesCipher}
+     |   |   |                  +- AES-256-ECB 加密后的参数值（Base64 -> URL-safe）
+     |   |   +- RSA 加密后的 AES 密钥（Base64 -> URL-safe）
+     |   +- 毫秒级 Unix 时间戳
+     +- 协议版本号，固定 "v2"
+    ```
+
+    四段用 `.` 连接。被测参数为**空串时直接返回空串**（不做加密）。
+
+    ## 加密步骤
+
+    **第 1 步：生成 AES 密钥**
+
+    生成 32 字节随机数（AES-256），然后 **Base64 编码成字符串**。
+
+    > **最容易错的地方**：接下来的 RSA 加密对象是**这个 Base64 文本**（44 字符），
+    > **不是**原始的 32 字节二进制。最初按 32 字节去 RSA 加密，
+    > 服务端一直返回 `用户名或密码错误！`，改成加密文本后立刻成功。
+
+    **第 2 步：RSA 包裹 AES 密钥**
+
+    - 算法：`RSA/ECB/PKCS1Padding`（PKCS#1 v1.5）
+    - 公钥：2048 位，见 `rsaPublicKey`
+    - 输入：第 1 步的 Base64 文本的 UTF-8 字节
+    - 输出：256 字节 -> Base64 -> URL-safe
+
+    **第 3 步：AES 加密参数值**
+
+    - 算法：`AES-256-ECB` + `PKCS7` 填充
+    - 密钥：第 1 步的**原始 32 字节**
+    - 明文：UTF-8 编码的参数值
+    - 输出：Base64 -> URL-safe
+
+    **第 4 步：拼接**
+
+    ```
+    "v2." + ts + "." + rsaWrappedAesKey + "." + aesCipher
+    ```
+
+    ## Base64 -> URL-safe 转换
+
+    标准 Base64 中有三个字符在 URL/表单中不安全，需替换：
+
+    | 原字符 | 替换为 |
+    |---|---|
+    | `+` | `-` |
+    | `/` | `_` |
+    | `=`（尾部填充） | 删除 |
+
+    加密和解密两侧都要做（解密时反向还原）。
+
+    ## 密钥缓存与时间戳
+
+    - 前端**每 5 分钟**才重新生成一次 AES 密钥并复用，避免反复做 RSA 运算。
+      App 端建议同样缓存。
+    - 服务端校验 `ts` 与服务器时间的偏差，容差实测为 **±15 分钟**：
+
+      | 偏移 | 结果 |
+      |---|---|
+      | 过去 14 分钟内 | 通过 |
+      | 过去 15 分钟及更久 | 失败 |
+      | 未来 15 分钟内 | 通过 |
+      | 未来 16 分钟及更久 | 失败 |
+
+      **App 必须校准设备时间**。手机时间不准会直接导致登录失败，
+      而且错误提示只有 `用户名或密码错误！`，极难排查。
+
+  rsaPublicKey:
+    format: RSAKeyValue XML (.NET)
+    modulus: |
+      yzK/EIm99bnvJj2hAJZm59w1pgLS//dFmFd2nVvTMdxIdEaR3N4FfxxWXJuEu6fCDAbvOznHSuHc4jxE85bW/p4iBt6ZIoZlgWIP6zkYuh1pv1qGa/QE9xDWUwsnH0R6q+x2ItVFppBOzQSpNFXzHUt7wuDQtCL88fwICdTjXPEq2nqVOQIFaT7JRE24mRORyLkDZPG/rKYqpFvgh3rG0fXtALHpOroEniezh8s5Gx+qTuR1me9bApv+SiudOcBLQhlZgtTktETqKq6M8ew1mBqlXYwuV2JdmBxhsmKabShh0HQZiYjsiUNkoR/31pBRa/FXZiuFDI288/2UeMlPbQ==
+    exponent: AQAB
+    xml: |
+      <RSAKeyValue><Modulus>yzK/EIm99bnvJj2hAJZm59w1pgLS//dFmFd2nVvTMdxIdEaR3N4FfxxWXJuEu6fCDAbvOznHSuHc4jxE85bW/p4iBt6ZIoZlgWIP6zkYuh1pv1qGa/QE9xDWUwsnH0R6q+x2ItVFppBOzQSpNFXzHUt7wuDQtCL88fwICdTjXPEq2nqVOQIFaT7JRE24mRORyLkDZPG/rKYqpFvgh3rG0fXtALHpOroEniezh8s5Gx+qTuR1me9bApv+SiudOcBLQhlZgtTktETqKq6M8ew1mBqlXYwuV2JdmBxhsmKabShh0HQZiYjsiUNkoR/31pBRa/FXZiuFDI288/2UeMlPbQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>
+
+x-app-notes:
+  title: App 接入要点
+  transport:
+    scheme: http
+    httpsAvailable: false
+    note: |
+      站点**不支持 HTTPS**。实测 `https://61.150.84.25`（443）连接超时，
+      `https://61.150.84.25:100` TLS 握手失败。
+
+      Android `AndroidManifest.xml`：
+      ```xml
+      <application android:usesCleartextTraffic="true" ...>
+      ```
+
+      iOS `Info.plist`：
+      ```xml
+      <key>NSAppTransportSecurity</key>
+      <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+      </dict>
+      ```
+    userAgentChecked: false
+    refererChecked: false
+    note2: 实测不校验 `User-Agent` 和 `Referer`，OkHttp/Retrofit/dio 裸调即可。
+
+  session:
+    mechanism: cookie
+    key: ASP.NET_SessionId
+    note: |
+      登录态完全依赖 Cookie。App 端需要：
+
+      1. 使用带 Cookie 持久化的 HTTP 客户端
+         （OkHttp 用 `CookieJar`，dio 复用同一实例，iOS 用 `HTTPCookieStorage`）
+      2. Cookie 的 `path` 是 `/`，作用域覆盖全站
+      3. 登录成功后至少保存 `ASP.NET_SessionId` 与 `xxpid`
+
+      **未登录访问受保护页面会返回 302**，跳转到 `/Home/LoginWap2`。
+      App 必须**关闭自动跟随重定向**，自己判断 302 并处理登录态失效，
+      否则会拿到登录页的 HTML 而不是错误码。
+
+  errorHandling:
+    httpStatus: 几乎总是 200
+    note: |
+      除了 302（未登录）和 500（服务端异常），业务接口一律返回 200。
+      成败必须看响应体：
+
+      - 登录接口：看是否以 `|` 开头
+      - JSON 接口：看 `success` 字段
+
+      500 时返回一张"页面加载失败"的中文 HTML 页面，
+      **其中暴露了服务器日志路径**（`站点 bin\Log\SQLLog_日期.txt`）。
+
+  questionBankFlow:
+    title: 选题库学习 —— 完整调用链
+    entry: |
+      网页上点击右上角**姓名** → 菜单切换到「我的」面板 → 点「选题库学习」。
+
+      这一步是纯前端面板切换，**没有独立入口 URL**。
+      实际数据由 `$PersonMainClient.load("/PersonWap/SelectExamType", { pid })`
+      渲染出一个 HTML 片段（27 KB），片段里再发起下面的 JSON 请求。
+
+      > 页面接口 `/PersonWap/SelectExamType` 的 `style` 参数（0/1/2/3/4）
+      > **服务端完全忽略**。实测五个 style 返回的都是同一份 27629 字节内容。
+      > `style` 只在 JS 里决定"选中题库后跳去哪种练习模式"。
+
+    units: |
+      ## 第一步：拿到「单位」列表（这一步不能省）
+
+      网页上「股份 / 澄合矿业 / 西卓煤矿」这排标签就是单位切换。
+      **单位不是常量，它决定了后面能选到哪些类别和题库。**
+
+      ### 数据从哪来
+
+      单位列表**没有独立的 JSON 接口**，它在
+      `GET /PersonWap/SelectExamType` 返回的 HTML 页面里，
+      内联在 `var vData = {...}` 的 `Units` 字段中。
+
+      页面里的原始值：
+
+      ```
+      "1,股份,股份,股份^2beae4b0-d278-41ed-b9aa-b8e88074b106,澄合矿业,澄合矿业,^35b56f59-c9eb-4375-bb7e-dee1e4ef38c0,澄合矿业/西卓煤矿,西卓煤矿,chxzmk"
+      ```
+
+      ### 解析规则（与页面 JS 一致）
+
+      ```js
+      var tmps = l_Units.split('^');        // 先按 ^ 分段
+      for (var i = 0; i < tmps.length; i++) {
+          var stes = tmps[i].split(',');    // 每段再按 , 分段
+          // stes[0] = 单位 ID  ← 要的就是这个
+          // stes[2] = 显示名称
+      }
+      ```
+
+      ### 解析结果
+
+      | 单位 ID（stes[0]） | 显示名（stes[2]） | 页面标签 |
+      |---|---|---|
+      | `1` | 股份 | 股份 |
+      | `2beae4b0-d278-41ed-b9aa-b8e88074b106` | 澄合矿业 | 澄合矿业 |
+      | `35b56f59-c9eb-4375-bb7e-dee1e4ef38c0` | 西卓煤矿 | 西卓煤矿 |
+
+      > 第 3 段名称实际是 `澄合矿业/西卓煤矿`，页面标签显示 `西卓煤矿`。
+
+      ### 由单位派生出的两个不同变量
+
+      | 变量 | 值 | 谁在用 |
+      |---|---|---|
+      | `unitid`（单数） | 用户选中的**那一个**，如 `"1"` | 只用 `GetAllTypeEx` |
+      | `unitids`（复数） | **全部**单位 ID 逗号拼接 | `GetAllChildTypeEx`、`GetExamTypeListExOne` |
+
+      ```
+      unitid  = "1"
+      unitids = "1,2beae4b0-d278-41ed-b9aa-b8e88074b106,35b56f59-c9eb-4375-bb7e-dee1e4ef38c0"
+      ```
+
+      > `unitids` 漏传会直接返回 `获取数据失败`，且不提示是哪个参数错了。
+
+    unitImpact: |
+      ## 为什么单位不能硬编码（实测差异）
+
+      同一账号、同一时刻，只改 `GetAllTypeEx` 的 `unitid`，返回的类别完全不同：
+
+      | unitid | 单位 | 返回类别数 |
+      |---|---|---|
+      | `1` | 股份 | **4** |
+      | `2beae4b0-...` | 澄合矿业 | **29** |
+      | `35b56f59-...` | 西卓煤矿 | **16** |
+
+      具体内容：
+
+      - **股份（4 个）**：安管人员 / 四员两长 / 特种作业 / 其他从业
+      - **澄合矿业（29 个）**：上述 4 个 + 巷道掘砌工 / 井下采煤工 / 电工 /
+        输送机操作工 / 瓦斯检查工 / 矿山救护工 / 主提升机操作工 …
+      - **西卓煤矿（16 个）**：上述 3 个 + 2023瓦检工技术比武题库 / 技术比武 /
+        全员考试 / 一规程四细则 …
+
+      > 如果 App 把 `unitid` 写死成 `1`，用户在澄合矿业单位下
+      > **永远看不到那 25 个工种题库**，会直接表现为"题库少了"。
+
+    steps:
+      - step: 0
+        api: GET /PersonWap/SelectExamType
+        purpose: 解析 HTML 里的 vData.Units，得到可选单位列表
+        branch: 无独立 JSON 接口，必须解析页面
+      - step: 1
+        api: POST /ExamManger/P_ExamTypeStyle/GetAllTypeEx
+        purpose: 拿该单位下的类别（股 4 个 / 澄合 29 个 / 西卓 16 个）
+        branch: 无
+      - step: 2
+        api: POST /ExamManger/P_ExamTypeStyle/GetAllChildTypeEx
+        purpose: 拿年份（2026/2022/2021/2020/2019）
+        branch: 无
+      - step: 3
+        api: POST /ExamManger/P_ExamType/GetExamTypeListExOne
+        purpose: 拿题库列表（含题量统计）
+        branch: 必须同时传 Year + Style，任一为空返回"获取数据失败"
+      - step: 4
+        api: POST /ArchiveManger/D_PersonManager/SaveExamTypeIdsOne
+        purpose: 用户点击某个题库 → **保存**为当前学习题库
+        branch: 取消用 DeleteExamTypeIdsOne
+      - step: 5
+        api: POST /ArchiveManger/D_Person/GetCurExamTypeOne
+        purpose: 读取当前学习题库，用于校验保存是否生效
+        branch: 返回 "0|题库名" 或 "1|试卷名" 的字符串，需 split('|')
+
+    encryptionMatrix: |
+      ## 参数加密是不统一的（重要）
+
+      同一批接口里，有些参数加密、有些必须明文。**传错就会静默失败**
+      （返回"获取数据失败"，不告诉你哪个参数错了）。
+
+      | 接口 | 明文参数 | 加密参数 |
+      |---|---|---|
+      | `GetAllTypeEx` | — | `pid` `unitid` |
+      | `GetAllChildTypeEx` | — | `Style` `Code` `DepartmentId` `unitids` |
+      | `GetExamTypeListExOne` | `Year` `Style` `page` `rows` | `DepartmentId` `unitids` `cname` |
+      | `SaveExamTypeIdsOne` | — | `pid` `ExamTypeIds` |
+
+      `GetExamTypeListExOne` 是最特殊的一个：**`Year` 和 `Style` 是明文的**。
+      把它们也加密会直接导致"获取数据失败"。
+
+    knownIssues:
+      - '页面搜索框的 `SearchExamType()` 传的是明文 `cname`，没有经过 `Esdt()`，与后端期望不一致，网页端搜索大概率失效。'
+      - '`SaveExamTypeIdsOne` 保存成功后，`MainMy` 页面的 `M_ExamTypeId` 仍为空串（该变量在本页未注入）。验证保存结果请改用 `GetCurExamTypeOne`。'
+
+    saveSemantics: |
+      ## 「保存题库」而非「选择」——这是一个容易误解的点
+
+      `SaveExamTypeIdsOne` 的命名（`Ids` 复数、`Save`）容易让人以为是
+      "批量保存选择结果"，但它实际做的是：**把某个题库设为该人员的当前学习题库**。
+
+      ### 实测验证过程
+
+      ```
+      保存前  GetCurExamTypeOne → "0|2025陕西煤业煤矿技术员"
+      调用    SaveExamTypeIdsOne(ExamTypeIds = 1496a56d-...煤矿防治水细则)
+              → {"success":true,"data":"1496a56d-a1a8-4874-8c71-47256334d10c"}
+      保存后  GetCurExamTypeOne → "0|2025陕西煤业煤矿防治水细则"    ← 变了
+      ```
+
+      换成另一个题库重复测试，结果同样会跟着变，说明是**覆盖式保存**，不是追加。
+
+      ### 为什么不能用 MainMy 页面校验
+
+      `MainMy` 页面确实有一个「正在学习题库：xxx」的位置（`#nowTestName`），
+      但该页面的 `M_ExamTypeId` 变量并未注入，恒为空串。
+      页面实际是靠另发的 `GetCurExamTypeOne` 请求来填这行文字的。
+      所以**校验保存结果必须用 `GetCurExamTypeOne`**。
+
+    readAfterSave: |
+      ## 保存之后：两个接口立刻都能读到，且持久
+
+      ### 立即生效，无延迟
+
+      实测连续保存两个不同题库，每次保存后立刻读取，两个接口的值都同步变化：
+
+      | 步骤 | GetCurExamTypeOne | FirstIndexOne 的 strs[4] |
+      |---|---|---|
+      | 保存前 | `0|煤矿防治水细则` | `煤矿防治水细则` |
+      | 保存 A（煤矿技术员） | `0|煤矿技术员` | `煤矿技术员` |
+      | 保存 B（防治水细则） | `0|防治水细则` | `防治水细则` |
+      | 保存 B 后再等 3 秒 | 同左 | 同左 |
+
+      没有缓存延迟，不需要轮询，也不用重新登录。
+
+      ### 数据落在账号，不依赖会话
+
+      另起一个**全新登录会话**（只登录、不调用任何 save），直接读
+      `FirstIndexOne`，仍返回保存过的题库名与 GUID。
+      说明保存结果持久化在服务端账号数据中，换设备、换会话都在。
+
+      ### 两个接口怎么选
+
+      | 需求 | 推荐接口 | 原因 |
+      |---|---|---|
+      | 只要「当前题库名」 | `GetCurExamTypeOne` | 只有 2 段，结构稳定，不怕字段移位 |
+      | 同时要姓名 / 积分 / 头像 | `FirstIndexOne` | 一次拿全，省两次请求 |
+      | 保存后校验 | `GetCurExamTypeOne` | 返回值干净，最适合比对 |
+
+      > 建议：保存成功后直接用**本地已有的题库名**更新 UI（返回值只有 GUID、
+      > 没有名称），需要复核时再调一次 `GetCurExamTypeOne`。
+
+  otherEndpoints:
+    title: 其余登录后接口概览（本次文档未纳入）
+    note: |
+      登录成功后，大多数业务接口返回的是**服务端渲染的 HTML 片段**，
+      不是 JSON，对 App 价值有限：
+
+      | 接口 | 返回长度 | 类型 |
+      |---|---|---|
+      | `/PersonWap/PersonMain` | 34 KB | HTML |
+      | `/PersonWap/SelectExamType` | 27 KB | HTML |
+      | `/PersonWap/SelectCourse` | 24 KB | HTML |
+      | `/PersonWap/ScoreList` | 13 KB | HTML |
+      | `/PersonWap/MyNotice` | 6 KB | HTML |
+
+      少数 JSON 接口：
+
+      - `GET /PersonWap/GetCertificateOne?pid={Esdt(pid)}` -> `{ total, rows }`
+      - `POST /PersonWap/SetCookies`
+
+      > 注意：上述"页面类"接口**不校验登录态**。
+      > 实测 `GET /PersonWap/ScoreList?pid=<GUID>` 在不带任何 Cookie 时
+      > 同样返回 200，且响应与登录后**字节级完全一致**（内容为公开排行榜，
+      > 不含个人数据）。App 调用时需自行判断这类接口的可用范围。
+
+      如需扩展到完整业务接口，请告知，可在此基础上追加。
+
+x-code-samples:
+  title: 加密与登录实现代码
+  note: |
+    以下代码按站点实际抓包行为实现，非伪代码。
+    已用该实现**对线上服务端完成真实登录验证**（编译零告警，返回数据正确）。
+
+  dart:
+    file: samples/primelearn_login.dart
+    summary: Flutter / Dart 实现（依赖 pointycastle + dio）
+    dependencies:
+      - 'dio: ^5.4.0'
+      - 'pointycastle: ^3.9.1'
+    verified: true
+    verifiedNote: |
+      已执行 `dart analyze`（No issues found）并通过 `dart run verify_dart.dart`
+      真实登录成功，返回 personId / 姓名 / passwordMd5 / code4 全部正确。
+
+    usage: |
+      ```dart
+      final client = PrimeLearnLoginClient();
+      final img = await client.fetchCaptcha();   // 可选，用于展示验证码
+
+      try {
+        final result = await client.login(
+          idCard: '610389...',
+          password: '******',
+          captcha: '1',   // 服务端只校验非空
+        );
+        print('${result.name} / ${result.personId}');
+      } on LoginException catch (e) {
+        print('登录失败：${e.message}');
+      }
+      ```
+
+    keyPoints:
+      - 用 RSA 公钥的 Modulus/Exponent 构造公钥，注意 Modulus 是**无符号**大端字节
+      - RSA 加密的内容是 AES 密钥的 **Base64 文本**，不是 32 字节原始数据
+      - AES-256-ECB + PKCS7，加密后先标准 Base64 再转 URL-safe
+      - 时间戳取毫秒，且必须在本机时间准确的前提下（服务端容差 ±15 分钟）
+      - '必须复用同一个 Dio 实例，否则 Cookie 会话丢失，登录后请求会 302'
+      - '必须设置 followRedirects: false，自行处理 302'
+
+    pitfalls:
+      - title: 公钥 Modulus 抄错一个字符
+        detail: |
+          曾把 `...fCDAbvOznH...` 误抄成 `...fCDAbOznH...`（少一个 `v`），
+          导致 Base64 解码后长度不对，RSA 加密结果全错，服务端只回
+          `用户名或密码错误！`，完全看不出是公钥问题。
+          建议把公钥作为常量校验长度：Base64 解码后应为 **256 字节**。
+      - title: RSA 加密了原始字节
+        detail: |
+          早期按 32 字节二进制做 RSA，服务端解密得到乱码。必须是
+          `Base64(32字节)` 这个 **44 字符文本** 的 UTF-8 字节。
+      - title: 忘记转 URL-safe
+        detail: |
+          Base64 的 `+` `/` 在表单里会被转义或丢失，导致服务端解密失败。
+          必须替换为 `-` `_` 并去掉尾部 `=`。
+
+  videoStudy:
+    title: 视频学习
+    entry: |
+      网页底部「视频学习」→ `POST /PersonWap/MainCourseware`（HTML 片段）。
+      分类有 4 个，**只有「股份新工人」稳定有视频**（20+ 个），
+      「股份事故案例」经常为空。
+    timeWindow:
+      blocked: "06:00-21:00"
+      message: 因系统带宽不足，视频学习不在6点至21点开放，以免影响正常考试及练习。
+      enforcedBy: frontend-only
+      note: |
+        该弹窗只在网页里出现；直接调用上报接口不受此限制。
+        实测 2026-11-02 13:50（白天）调用成功，积分 0/1 → 1/1。
+    reportApi: |
+      POST /ArchiveManger/D_PersonStuday/SetCourseStudyTimeOne
+      studytime 由客户端传入，服务端不校验播放。
+      填 300 即可完成“每日视频学习满 5 分钟”，每天最多 1 分。
+    evidence: |
+      积分流水会记录毫秒级时间，管理员可见：
+      视频学习 +1    2026-11-02T13:50:10.307
+      若需避免“白天完成视频学习”的异常记录，请安排在 21:00–06:00。

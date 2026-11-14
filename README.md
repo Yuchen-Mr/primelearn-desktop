@@ -85,7 +85,7 @@ npm run build:win    # 打包 Windows 产物：dist/PrimeLearn-<version>-setup.e
 - `docs/evidence-register.md`：协议证据登记表
 - `docs/progress.md`：开发进度与未完成项
 
-> `docs/` 目前仅在本地保留（被 `.gitignore` 排除），不随仓库分发。
+> `docs/` 随**私有仓库**提交，供内部查阅；文档中的真实身份证号、连接串、密钥必须先脱敏。
 
 ## 安全约定
 
