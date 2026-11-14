@@ -18,6 +18,9 @@ asarUnpack:
 win:
   executableName: PrimeLearn
   icon: build/icon.ico
+  target:
+    - nsis
+    - dir
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

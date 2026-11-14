@@ -33,6 +33,7 @@ npm run format       # Prettier
 - 日常改代码只需 `npm run build`（生成 `out/`，供 `electron.exe .` 直接运行）或 `npm run dev`。
 - 打包前先清理旧的 `dist/`（一次约 1 GB），打完把产物路径告诉用户。
 - 不要为了"顺手验证"而打包——验证用 `out/` 跑起来看即可。
+- **产物形态（2026-11-14 起）**：只出 **绿色目录版 `dist/win-unpacked/`** 和 **NSIS 安装包 `dist/PrimeLearn-x.y.z-setup.exe`**；**不再打 portable 单文件**（每次启动自解压，10~20 秒，体验差）。
 
 ## 进程边界
 
