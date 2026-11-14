@@ -11,6 +11,7 @@ import type {
   RuntimeStepDto,
   SchedulerStatusDto
 } from '../../shared/ipc'
+import { describeLicense, summarizeBoard } from '../../shared/board'
 import type {
   AccountRow,
   BoardSummary,
@@ -331,32 +332,14 @@ const selectedBoard = computed<BoardSummary>(() => {
     return { should: 0, received: 0, gap: 0, gapAccounts: 0, pendingTasks: 0, hasData: false }
   }
 
-  const otherMax = items.tasks
-    .filter((item) => item.criterion !== 'CheckIn')
-    .reduce((sum, item) => sum + item.max, 0)
-  const signTask = items.tasks.find((item) => item.criterion === 'CheckIn')
-  const totalMax = items.tasks.reduce((sum, item) => sum + item.max, 0)
-  /** 连续签到天数（接口里的值代表"今天之前"的连续天数）。 */
-  const days = items.consecutiveSignDays ?? 0
-  const signCur = signTask?.cur ?? 0
-  // 今日签到潜力：已经签了按实际得分；没签则按「连续天数 + 今天这一天」，最少 1 分、最多签到上限。
-  const signPotential = signTask
-    ? signCur > 0
-      ? Math.min(signTask.max, signCur)
-      : Math.min(signTask.max, Math.max(1, days + 1))
-    : 0
-  const should = signTask ? otherMax + signPotential : totalMax
-
-  // 桌面进度快照里的「今日积分」可能滞后（只在登录/复核时刷新），
-  // 用任务板合计兜底，保证视频/知识/单场考试完成后界面立即变化。
-  const boardSum = items.tasks.reduce((sum, item) => sum + Math.min(item.cur, item.max), 0)
-  const received = Math.max(items.todayPoints ?? 0, boardSum)
-  const pendingTasks = items.tasks.filter((item) =>
-    item.criterion === 'CheckIn' ? item.cur <= 0 : item.cur < item.max
-  ).length
-  const gap = Math.max(0, should - received)
-
-  return { should, received, gap, gapAccounts: gap > 0 ? 1 : 0, pendingTasks, hasData: true }
+  return {
+    ...summarizeBoard({
+      tasks: items.tasks,
+      todayPoints: items.todayPoints,
+      consecutiveSignDays: items.consecutiveSignDays
+    }),
+    hasData: true
+  }
 })
 
 function taskOf(accountId: string, criterion: string): AccountProgressDto['tasks'][number] | null {
@@ -651,25 +634,7 @@ function onSettingsSaved(settings: ExamSettingsDto): void {
 
 /** 本账号授权说明（有效期按账号各自不同）。 */
 function describeAccountLicense(account: AccountDto): string {
-  const license = account.license
-  if (!license) {
-    return '未校验'
-  }
-  const date = license.expiresAt ? new Date(license.expiresAt).toLocaleDateString('zh-CN') : ''
-  switch (license.status) {
-    case 'active':
-      return date ? `有效至 ${date}${license.offline ? '（离线核验）' : ''}` : '已授权'
-    case 'expired':
-      return date ? `已于 ${date} 到期` : '已到期'
-    case 'revoked':
-      return '已撤销'
-    case 'unreachable':
-      return '授权服务不可达'
-    case 'invalid':
-      return '授权校验异常'
-    default:
-      return '未授权'
-  }
+  return describeLicense(account.license)
 }
 
 function statusOf(account: AccountDto): { cls: string; text: string } {
