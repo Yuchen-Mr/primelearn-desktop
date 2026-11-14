@@ -9,6 +9,17 @@
 - Electron 44 + Vue 3 + TypeScript + electron-vite
 - 包管理器：npm
 
+## 环境要求
+
+- Node.js **22 及以上**（本项目在 Node 26 / Windows 11 上开发验证）
+- Windows 10/11（打包目标为 Windows x64）
+- npm 10+
+
+```bash
+npm install
+npm run dev
+```
+
 ## 目录结构
 
 ```
@@ -37,7 +48,8 @@ npm run test         # 单元测试（node:test + tsx）
 npm run format       # Prettier
 npm run probe        # 命令行联调（见 src/cli/probe.ts）
 
-npm run build:win    # 打包 Windows 安装包（dist/PrimeLearn-<version>-setup.exe）
+npm run build:win    # 打包 Windows 产物：dist/PrimeLearn-<version>-setup.exe（NSIS 安装包）
+                     #                  与 dist/win-unpacked/（绿色目录版）
 ```
 
 > `npm run dev` / `npm run start` 会经 `scripts/electron-env.mjs` 启动，自动清除
@@ -80,3 +92,9 @@ npm run build:win    # 打包 Windows 安装包（dist/PrimeLearn-<version>-setu
 - 凭据只用 Electron `safeStorage` 加密保存，渲染层只拿脱敏信息。
 - 日志、错误信息不记录密码、完整证件号或 Cookie。
 - 不加载远程页面、不执行远程脚本。
+- 授权校验走 Supabase Edge Function（HTTP/3 强制 QUIC），客户端只持有可公开的公钥；
+  **仓库与安装包内均不含数据库连接串**（`resources/license.db.json` 已删除并被忽略）。
+
+## 许可
+
+内部项目，未开源；未经授权不得对外分发。

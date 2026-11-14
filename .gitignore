@@ -58,3 +58,12 @@ Desktop.ini
 
 # 授权数据库连接串（含密码，禁止入库）
 resources/license.db.json
+
+# 本地密钥/证书/签名材料（禁止入库）
+secrets/
+*.pem
+*.crt
+*.cer
+
+# 运行日志
+logs/
