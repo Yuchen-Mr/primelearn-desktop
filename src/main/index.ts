@@ -23,9 +23,6 @@ import { computeRunDeadline } from './automation/run-window'
 import { registerAccountIpc } from './ipc/accounts'
 import { LicenseCache } from './license/license-cache'
 import { LicenseClient, type LicenseChecker } from './license/license-client'
-import { DbLicenseClient } from './license/license-db-client'
-import { readLicenseDbConfig } from './license/license-db-config'
-import { createPgChecker } from './license/license-db'
 import { DEFAULT_LICENSE_ENDPOINT, LICENSE_PUBLIC_KEY_BASE64 } from './license/license-config'
 import { LicenseService, isLicenseAllowed } from './license/license-service'
 import { registerLicenseIpc } from './ipc/license'
@@ -144,6 +141,12 @@ function loadDevEnv(): void {
 
 /** 进程启动时间，用于打印首屏耗时。 */
 const appStartedAt = Date.now()
+
+// 本机网络对 *.supabase.co 的 TCP/TLS 会被重置，但 QUIC/UDP 可用。
+// TCP 第一步就被重置 → 拿不到 Alt-Svc → 必须在启动时强制该域名走 HTTP/3。
+const licenseEndpointHost = new URL(DEFAULT_LICENSE_ENDPOINT).host
+app.commandLine.appendSwitch('enable-quic')
+app.commandLine.appendSwitch('origin-to-force-quic-on', `${licenseEndpointHost}:443`)
 
 function createWindow(): BrowserWindow {
   // 按设计原型 1440×900 打开；屏幕装不下时缩到可用区域内
@@ -762,30 +765,17 @@ app.whenReady().then(() => {
   const getBaseUrl = (): string =>
     settings.get().baseUrl || (process.env.PRIMELEARN_BASE_URL?.trim() ?? '')
   const logStore = new RunLogStore(join(dataDir, 'logs'))
-  // 授权校验：优先用数据库直连（pooler 可达），否则回退到 Edge Function
+  // 授权校验：Edge Function over HTTP/3（强制 QUIC，包内不含数据库密码）
   const licenseCache = new LicenseCache(join(dataDir, 'license-cache.json'))
-  const licenseDb = readLicenseDbConfig(join(app.getAppPath(), 'resources'))
-  const pgChecker = licenseDb ? createPgChecker(licenseDb.connectionString) : null
-  const licenseChecker: LicenseChecker = pgChecker
-    ? new DbLicenseClient({
-        query: pgChecker.check,
-        ping: pgChecker.ping,
-        cache: licenseCache
-      })
-    : new LicenseClient({
-        endpoint: DEFAULT_LICENSE_ENDPOINT,
-        publicKeyBase64: LICENSE_PUBLIC_KEY_BASE64,
-        cache: licenseCache,
-        // 必须用 Electron 的网络栈：才能享受 HTTP/3 引导与系统代理
-        fetchImpl: (input, init) => net.fetch(input as string, init)
-      })
-  const license = new LicenseService(
-    licenseChecker,
-    accounts,
-    licenseCache,
-    licenseDb ? 'db' : 'http'
-  )
-  console.log(`[授权] 校验通道：${licenseDb ? '数据库直连' : 'Edge Function（HTTP）'}`)
+  const licenseChecker: LicenseChecker = new LicenseClient({
+    endpoint: DEFAULT_LICENSE_ENDPOINT,
+    publicKeyBase64: LICENSE_PUBLIC_KEY_BASE64,
+    cache: licenseCache,
+    // 必须用 Electron 的网络栈：才能使用 HTTP/3（QUIC）
+    fetchImpl: (input, init) => net.fetch(input as string, init)
+  })
+  const license = new LicenseService(licenseChecker, accounts, licenseCache, 'http')
+  console.log('[授权] 校验通道：Edge Function（HTTP/3 强制 QUIC）')
   // 请求/响应报文脱敏留档（单独目录，保留 7 天）
   const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
   setHttpArchiveSink((entry) => httpArchive.append(entry))
