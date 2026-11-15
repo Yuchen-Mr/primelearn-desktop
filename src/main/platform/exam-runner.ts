@@ -124,6 +124,8 @@ function delay(milliseconds: number): Promise<void> {
 
 /** 题库核对结果的有效期；期间不重复请求平台。 */
 const BANK_VERIFY_CACHE_MS = 5 * 60 * 1000
+/** 积分明细读取失败后的重试等待（毫秒）；只重试一次，避免拖长复核。 */
+const LEDGER_RETRY_DELAY_MS = 2000
 
 /** 会话 ID 脱敏：保留前 6 位与后 4 位。 */
 function maskKsmxid(value: string): string {
@@ -935,10 +937,20 @@ export class ExamRunner {
   private async verify(session: PersistedExamSession): Promise<VerificationResult> {
     let ledgerAvailable = true
     let records: AccumulateRecord[] = []
-    try {
-      records = await this.client.getRecentAccumulate(100, 1)
-    } catch {
-      ledgerAvailable = false
+    // 明细接口偶发抖动（超时/网络重置）：重试一次，
+    // 避免把「接口暂时不可用」误判成「未核验」，导致该场积分查不到。
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        records = await this.client.getRecentAccumulate(100, 1)
+        ledgerAvailable = true
+        break
+      } catch {
+        ledgerAvailable = false
+        if (attempt < 2) {
+          this.onProgress?.('【考试】积分明细读取失败，2 秒后重试')
+          await waitUntil(Date.now() + LEDGER_RETRY_DELAY_MS)
+        }
+      }
     }
 
     let achievements: ExamAchievement[] = []
