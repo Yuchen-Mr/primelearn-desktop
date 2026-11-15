@@ -490,15 +490,19 @@ export class ExamRunner {
       return
     }
 
-    const neededForExercises = Math.ceil(questionGap / questionCount)
-    const neededForSignin =
+    // 平台统计「已答」时同时包含模拟考试与手机考试的答题，
+    // 因此题数缺口要按「总场次」折算，再扣掉已排的模拟场，才是还需要补的手机场。
+    const mockCount = active.plan.sessions.filter((s) => s.type === 1).length
+    const currentMobile = active.plan.sessions.filter((s) => s.type === 2).length
+
+    const totalSessionsForExercises = Math.ceil(questionGap / questionCount)
+    const neededMobileForExercises = Math.max(0, totalSessionsForExercises - mockCount)
+    const totalSessionsForSignin =
       answered < this.options.checkinRequiredQuestions
         ? Math.ceil((this.options.checkinRequiredQuestions - answered) / questionCount)
         : 0
-    const desiredMobile = Math.max(1, neededForExercises, neededForSignin)
-
-    const mockCount = active.plan.sessions.filter((s) => s.type === 1).length
-    const currentMobile = active.plan.sessions.filter((s) => s.type === 2).length
+    const neededMobileForSignin = Math.max(0, totalSessionsForSignin - mockCount)
+    const desiredMobile = Math.max(1, neededMobileForExercises, neededMobileForSignin)
     const cap = Math.max(0, this.options.maxSessions - mockCount)
     const targetMobile = Math.min(cap, Math.max(currentMobile, desiredMobile))
     if (targetMobile === currentMobile) {
