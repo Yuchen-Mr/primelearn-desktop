@@ -55,6 +55,45 @@ export interface PlannedExamSession {
   purpose: 'points' | 'filler'
 }
 
+/**
+ * 追加补位场（纯函数）：把「模拟/手机」补齐到 targetTotal，
+ * 每次选当前较少的一类，从而形成 手机↔模拟 交替；标签编号顺延。
+ *
+ * 用于「首场开考后按实测题数重算场次」：题数与挂机时长两类考试都计入，
+ * 因此补位不必固定为手机考试。
+ */
+export function buildFillerSessions(
+  current: { mock: number; mobile: number },
+  targetTotal: number
+): PlannedExamSession[] {
+  let mockCount = Math.max(0, Math.trunc(current.mock))
+  let mobileCount = Math.max(0, Math.trunc(current.mobile))
+  const currentTotal = mockCount + mobileCount
+  const extra: PlannedExamSession[] = []
+  for (let position = currentTotal; position < targetTotal; position += 1) {
+    if (mobileCount <= mockCount) {
+      mobileCount += 1
+      extra.push({
+        index: position + 1,
+        type: 2,
+        style: 0,
+        label: `手机考试第 ${mobileCount} 场`,
+        purpose: 'filler'
+      })
+    } else {
+      mockCount += 1
+      extra.push({
+        index: position + 1,
+        type: 1,
+        style: 1,
+        label: `模拟考试第 ${mockCount} 场`,
+        purpose: 'filler'
+      })
+    }
+  }
+  return extra
+}
+
 export interface ExamRoundPlan {
   sessions: PlannedExamSession[]
   holdSeconds: number

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   answeredQuestionCount,
+  buildFillerSessions,
   DEFAULT_EXAM_RUN_CONFIG,
   examProgressScore,
   isExamComplete,
@@ -157,4 +158,35 @@ test('planExamRound 支持强制场次（联调）', () => {
     plan.sessions.map((s) => s.type),
     [2, 1]
   )
+})
+
+test('buildFillerSessions：从 2 模拟 + 2 手机补到 5 场时只加 1 场手机（少的一类优先）', () => {
+  const extra = buildFillerSessions({ mock: 2, mobile: 2 }, 5)
+  assert.equal(extra.length, 1)
+  assert.equal(extra[0].type, 2)
+  assert.equal(extra[0].label, '手机考试第 3 场')
+  assert.equal(extra[0].purpose, 'filler')
+})
+
+test('buildFillerSessions：从 0 补到 4 场时手机/模拟交替', () => {
+  const extra = buildFillerSessions({ mock: 0, mobile: 0 }, 4)
+  assert.deepEqual(
+    extra.map((s) => s.type),
+    [2, 1, 2, 1]
+  )
+  assert.deepEqual(
+    extra.map((s) => s.label),
+    ['手机考试第 1 场', '模拟考试第 1 场', '手机考试第 2 场', '模拟考试第 2 场']
+  )
+})
+
+test('buildFillerSessions：已达标时返回空数组', () => {
+  assert.deepEqual(buildFillerSessions({ mock: 2, mobile: 2 }, 4), [])
+  assert.deepEqual(buildFillerSessions({ mock: 2, mobile: 2 }, 3), [])
+})
+
+test('buildFillerSessions：模拟偏多时优先补手机', () => {
+  const extra = buildFillerSessions({ mock: 4, mobile: 1 }, 6)
+  assert.equal(extra[0].type, 2)
+  assert.equal(extra[0].label, '手机考试第 2 场')
 })

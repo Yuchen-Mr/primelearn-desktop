@@ -1,6 +1,7 @@
 import type { PlatformClient } from './client'
 import {
   answeredQuestionCount,
+  buildFillerSessions,
   DEFAULT_EXAM_RUN_CONFIG,
   examProgressScore,
   isExamComplete,
@@ -492,47 +493,44 @@ export class ExamRunner {
       return
     }
 
-    // 平台统计「已答」时同时包含模拟考试与手机考试的答题，
-    // 因此题数缺口要按「总场次」折算，再扣掉已排的模拟场，才是还需要补的手机场。
+    // 平台统计「已答」时同时包含模拟考试与手机考试的答题，挂机时长两者也都计入；
+    // 因此题数与签到缺口都按「总场次」折算，补位场再按「手机/模拟交替」追加，
+    // 与规划阶段（planExamRound）的策略保持一致。
     const mockCount = active.plan.sessions.filter((s) => s.type === 1).length
-    const currentMobile = active.plan.sessions.filter((s) => s.type === 2).length
+    const mobileCount = active.plan.sessions.filter((s) => s.type === 2).length
+    const currentTotal = active.plan.sessions.length
 
-    const totalSessionsForExercises = Math.ceil(questionGap / questionCount)
-    const neededMobileForExercises = Math.max(0, totalSessionsForExercises - mockCount)
-    const totalSessionsForSignin =
+    const totalForExercises = Math.ceil(questionGap / questionCount)
+    const totalForSignin =
       answered < this.options.checkinRequiredQuestions
         ? Math.ceil((this.options.checkinRequiredQuestions - answered) / questionCount)
         : 0
-    const neededMobileForSignin = Math.max(0, totalSessionsForSignin - mockCount)
-    const desiredMobile = Math.max(1, neededMobileForExercises, neededMobileForSignin)
-    const cap = Math.max(0, this.options.maxSessions - mockCount)
-    const targetMobile = Math.min(cap, Math.max(currentMobile, desiredMobile))
-    if (targetMobile === currentMobile) {
-      return
-    }
+
+    // 目标总场次：至少覆盖题数与签到门槛，且不超过单轮上限
+    const targetTotal = Math.min(
+      this.options.maxSessions,
+      Math.max(currentTotal, totalForExercises, totalForSignin)
+    )
 
     const opened = new Set(active.sessions.map((session) => session.label))
-    if (targetMobile > currentMobile) {
-      const extra: PlannedExamSession[] = []
-      for (let index = currentMobile + 1; index <= targetMobile; index += 1) {
-        extra.push({
-          index: 0,
-          type: 2,
-          style: 0,
-          label: `手机考试第 ${index} 场`,
-          purpose: 'filler'
-        })
-      }
+    if (targetTotal > currentTotal) {
+      // 补齐场次：手机/模拟交替（与规划阶段一致）
+      const extra = buildFillerSessions({ mock: mockCount, mobile: mobileCount }, targetTotal)
       active.plan.sessions = [...active.plan.sessions, ...extra]
-    } else {
-      let removable = currentMobile - targetMobile
-      active.plan.sessions = active.plan.sessions.filter((session) => {
-        if (session.type === 2 && removable > 0 && !opened.has(session.label)) {
+    } else if (targetTotal < currentTotal) {
+      // 仅当单轮上限调小才可能走到这里：从尾部移除未开考的补位场
+      let removable = currentTotal - targetTotal
+      const kept = [...active.plan.sessions]
+      for (let index = kept.length - 1; index >= 0 && removable > 0; index -= 1) {
+        const session = kept[index]
+        if (session.purpose === 'filler' && !opened.has(session.label)) {
+          kept.splice(index, 1)
           removable -= 1
-          return false
         }
-        return true
-      })
+      }
+      active.plan.sessions = kept
+    } else {
+      return
     }
 
     active.plan.sessions = active.plan.sessions.map((session, index) => ({
