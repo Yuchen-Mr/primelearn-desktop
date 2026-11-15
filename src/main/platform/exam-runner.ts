@@ -509,7 +509,13 @@ export class ExamRunner {
     if (targetMobile > currentMobile) {
       const extra: PlannedExamSession[] = []
       for (let index = currentMobile + 1; index <= targetMobile; index += 1) {
-        extra.push({ index: 0, type: 2, style: 0, label: `手机${index}`, purpose: 'filler' })
+        extra.push({
+          index: 0,
+          type: 2,
+          style: 0,
+          label: `手机考试第 ${index} 场`,
+          purpose: 'filler'
+        })
       }
       active.plan.sessions = [...active.plan.sessions, ...extra]
     } else {
