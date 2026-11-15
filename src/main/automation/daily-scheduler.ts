@@ -1,5 +1,5 @@
 ﻿import { todayKey } from '../platform/exam-session-store'
-import { nextScanDelayMinutes } from './scan-policy'
+import { capDelayUntilMidnight, nextScanDelayMinutes } from './scan-policy'
 
 /** 触发来源：启动补跑 / 日切全量 / 周期扫描。 */
 export type SchedulerTrigger = 'startup' | 'daily' | 'scan'
@@ -16,6 +16,8 @@ export interface DailySchedulerOptions {
   isComplete: () => Promise<boolean>
   /** 周期扫描间隔（分钟），默认 30。 */
   scanIntervalMinutes?: number
+  /** 零点唤醒宽限（秒），默认 60；0 表示零点整点即扫。 */
+  midnightGraceSeconds?: number
   onLog?: (message: string) => void
   onStateChange?: (status: SchedulerStatus) => void
   now?: () => Date
@@ -29,6 +31,7 @@ export interface DailySchedulerOptions {
 export class DailyScheduler {
   private readonly options: DailySchedulerOptions
   private readonly scanIntervalMinutes: number
+  private readonly midnightGraceSeconds: number
   private timer: ReturnType<typeof setTimeout> | null = null
   private controller: AbortController | null = null
   private running = false
@@ -41,6 +44,7 @@ export class DailyScheduler {
   constructor(options: DailySchedulerOptions) {
     this.options = options
     this.scanIntervalMinutes = Math.max(1, options.scanIntervalMinutes ?? 30)
+    this.midnightGraceSeconds = Math.max(0, options.midnightGraceSeconds ?? 60)
   }
 
   start(): void {
@@ -100,12 +104,19 @@ export class DailyScheduler {
       clearTimeout(this.timer)
     }
 
-    this.timer = setTimeout(
-      () => {
-        void this.tick().finally(() => this.scheduleNext())
-      },
-      delayMinutes * 60 * 1000
-    )
+    // 零点唤醒：若按原间隔会跨过零点之后才醒，则提前到「零点 + 宽限」。
+    // 只影响等待时长；是否真正执行仍由 tick() 判断（停止运行时不执行）。
+    const now = this.options.now?.() ?? new Date()
+    const baseDelayMs = delayMinutes * 60 * 1000
+    const delayMs = capDelayUntilMidnight(baseDelayMs, now, this.midnightGraceSeconds)
+    if (delayMs < baseDelayMs) {
+      const seconds = Math.max(1, Math.round(delayMs / 1000))
+      this.log(`距零点不足 ${delayMinutes} 分钟，调整为 ${seconds} 秒后扫描新一天`)
+    }
+
+    this.timer = setTimeout(() => {
+      void this.tick().finally(() => this.scheduleNext())
+    }, delayMs)
   }
 
   /** 周期扫描：跨天按全量执行，否则仅在今日未完成时补跑。 */
