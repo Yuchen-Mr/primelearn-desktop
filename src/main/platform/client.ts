@@ -732,6 +732,7 @@ export class PlatformClient {
   runMockExam(options: {
     holdSeconds: number
     paperId?: string
+    heartbeatIntervalSeconds?: number
     onProgress?: (message: string) => void
   }): Promise<ExamRunResult> {
     return this.runExam({
@@ -746,6 +747,7 @@ export class PlatformClient {
   runMobileExam(options: {
     holdSeconds: number
     paperId?: string
+    heartbeatIntervalSeconds?: number
     onProgress?: (message: string) => void
   }): Promise<ExamRunResult> {
     return this.runExam({
@@ -762,6 +764,8 @@ export class PlatformClient {
     achievementType: string
     holdSeconds: number
     paperId?: string
+    /** 挂机期间每隔多少秒发一次 ExamClock 心跳；不传则不发。 */
+    heartbeatIntervalSeconds?: number
     onProgress?: (message: string) => void
   }): Promise<ExamRunResult> {
     const onProgress = options.onProgress
@@ -794,8 +798,28 @@ export class PlatformClient {
     const questionCount = answer.split('|').length
 
     const holdSeconds = Math.max(0, options.holdSeconds)
-    onProgress?.(`挂机 ${holdSeconds} 秒`)
-    await delay(holdSeconds * 1000)
+    const heartbeatSeconds = Math.max(0, options.heartbeatIntervalSeconds ?? 0)
+    onProgress?.(
+      `挂机 ${holdSeconds} 秒` +
+        (heartbeatSeconds > 0 ? `（每 ${heartbeatSeconds} 秒心跳）` : '（不发心跳）')
+    )
+    if (heartbeatSeconds > 0) {
+      const totalMs = holdSeconds * 1000
+      const stepMs = heartbeatSeconds * 1000
+      let elapsed = 0
+      while (elapsed < totalMs) {
+        const step = Math.min(stepMs, totalMs - elapsed)
+        await delay(step)
+        elapsed += step
+        try {
+          await this.heartbeatExam(ksmxid, options.type)
+        } catch {
+          // 心跳失败不中断挂机，由上层决定是否放弃
+        }
+      }
+    } else {
+      await delay(holdSeconds * 1000)
+    }
 
     onProgress?.('交卷')
     const submit = await this.submitAnswers(answer, ksmxid)

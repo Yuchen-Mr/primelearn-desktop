@@ -115,7 +115,9 @@ function printUsage(): void {
     '命令：login | board | papers | banks | study | mock | mobile | rounds | daily | checkin | knowledge | articles | courseware | esdt | video | all'
   )
   console.log('--apply：真正执行写操作；不加时只读。')
-  console.log('mock/mobile 可选：--hold=60（挂机秒数）、--paper=<试卷ID>')
+  console.log(
+    'mock/mobile 可选：--hold=60（挂机秒数）、--heartbeat=60（心跳间隔秒，0=不发）、--paper=<试卷ID>'
+  )
   console.log(
     'rounds 可选：--max=2|4|8、--sessions=8（强制单轮场次）、--create-gap=120、--submit-gap=120、--review-gap=120、--max-rounds=6、--hold=60、--midnight-guard=5、--paper=<试卷ID>、--reset'
   )
@@ -635,9 +637,15 @@ async function main(): Promise<void> {
       throw new Error('--hold 必须在 0–5400 秒之间')
     }
 
+    const heartbeat = readNumberOption(args, 'heartbeat', 0)
+    if (heartbeat < 0 || heartbeat > 600) {
+      throw new Error('--heartbeat 必须在 0–600 秒之间')
+    }
+
     const examOptions = {
       holdSeconds,
       paperId: readStringOption(args, 'paper'),
+      heartbeatIntervalSeconds: heartbeat,
       onProgress: (message: string) => console.log(`[考试] ${message}`)
     }
     const result = isMobile
