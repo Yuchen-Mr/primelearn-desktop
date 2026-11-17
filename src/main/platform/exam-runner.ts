@@ -326,11 +326,11 @@ export class ExamRunner {
       }
 
       this.onProgress?.(
-        `【考试】第 ${round} 轮：${plan.sessions.length} 场（模拟 ${plan.sessions.filter((s) => s.type === 1).length} / 手机 ${plan.sessions.filter((s) => s.type === 2).length}），` +
+        `【考试】第 ${round} 轮：${plan.sessions.length} 场（模拟考试 ${plan.sessions.filter((s) => s.type === 1).length} / 手机考试 ${plan.sessions.filter((s) => s.type === 2).length}），` +
           `单场挂机 ${formatDuration(this.options.holdOverrideSeconds ?? plan.holdSeconds)}` +
           (studySeconds === null
-            ? '；未读到今日学习时长'
-            : `；今日已学 ${formatDuration(studySeconds)}`)
+            ? '；未读到今日练习时长'
+            : `；今日练习时长 ${formatDuration(studySeconds)}`)
       )
       const result = await this.startRound(round, plan, before, studySeconds)
       rounds.push(result)
@@ -443,14 +443,18 @@ export class ExamRunner {
 
     if (studySecondsAfter !== null && active.studyBeforeSeconds != null) {
       this.onProgress?.(
-        `【考试】第 ${active.round} 轮学习时长：${formatDuration(active.studyBeforeSeconds ?? 0)} → ${formatDuration(studySecondsAfter)}` +
+        `【练习时长】第 ${active.round} 轮：${formatDuration(active.studyBeforeSeconds ?? 0)} → ${formatDuration(studySecondsAfter)}` +
           `（+${formatDuration(studySecondsAfter - (active.studyBeforeSeconds ?? 0))}）`
       )
     }
 
+    this.onProgress?.(
+      `【手机练习】已答 ${questionsAfter} 题（本轮 +${questionsAfter - questionsBefore}）`
+    )
+
     if (missedQuestions > 0) {
       this.onProgress?.(
-        `【考试】题数少记 ${missedQuestions} 题（期望 ${expectedQuestions}、实际 ${questionsAfter - questionsBefore}），下一轮补场次`
+        `【手机练习】题数少记 ${missedQuestions} 题（期望 ${expectedQuestions}、实际 ${questionsAfter - questionsBefore}），下一轮补场次`
       )
     }
 
@@ -609,7 +613,7 @@ export class ExamRunner {
           const unfinished = await this.client.existsNoFinish(paper.paperId, item.type)
           if (unfinished > 0) {
             this.onProgress?.(
-              `【考试】提示：平台存在 ${unfinished} 场未完成考试（${item.type === 1 ? '模拟' : '手机'}），本轮仍按计划开考`
+              `【考试】提示：平台存在 ${unfinished} 场未完成考试（${item.type === 1 ? '模拟考试' : '手机考试'}），本轮仍按计划开考`
             )
           }
         } catch {
@@ -858,7 +862,7 @@ export class ExamRunner {
       const ok = isSessionSettledOk({ ...outcome, purpose })
       session.message = ok
         ? purpose === 'filler'
-          ? '补位场完成（只补题数/时长，不计积分）'
+          ? '补位场完成（只补练习时长/手机练习题数，不计积分）'
           : outcome.points > 0
             ? `已到账 ${outcome.points} 分（Mark ${outcome.mark}）`
             : outcome.saturated
