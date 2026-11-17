@@ -2,6 +2,19 @@ import type { TaskBoard, TaskItem } from './types'
 
 /** 单轮考试执行配置；对应原型里的场次与间隔设置。 */
 /** 按平台考试时长裁剪挂机秒数：hold ≤ 考试时长 - 60 秒缓冲（不足 0 则取 0）。 */
+/** 场次是否算"结算成功"：有积分、或有成绩(Mark>0)、或该任务已封顶、或补位场。 */
+export function isSessionSettledOk(input: {
+  points: number
+  mark: number
+  saturated: boolean
+  purpose?: 'points' | 'filler'
+}): boolean {
+  if ((input.purpose ?? 'points') === 'filler') {
+    return true
+  }
+  return input.points > 0 || input.mark > 0 || input.saturated
+}
+
 export function capHoldByExamLength(holdSeconds: number, examLengthMinutes: number): number {
   if (!Number.isFinite(examLengthMinutes) || examLengthMinutes <= 0) {
     return Math.max(0, Math.trunc(holdSeconds))

@@ -60,6 +60,8 @@ export interface PersistedExamRun {
   dateKey: string
   updatedAt: number
   activeRound: PersistedExamRound | null
+  /** 轮次结束后仍未结算成功的场次，供后续扫描/重启继续恢复。 */
+  pendingSessions?: PersistedExamSession[]
   complete: boolean
 }
 

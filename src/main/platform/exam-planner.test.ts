@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   answeredQuestionCount,
   capHoldByExamLength,
+  isSessionSettledOk,
   buildFillerSessions,
   DEFAULT_EXAM_RUN_CONFIG,
   examProgressScore,
@@ -200,4 +201,22 @@ test('capHoldByExamLength：60 分钟卷最多挂 3540 秒（留 60 秒缓冲）
 test('capHoldByExamLength：未知时长时原样返回', () => {
   assert.equal(capHoldByExamLength(1860, 0), 1860)
   assert.equal(capHoldByExamLength(1860, Number.NaN), 1860)
+})
+
+test('isSessionSettledOk：有积分/有成绩/已封顶/补位场 都算成功', () => {
+  assert.equal(isSessionSettledOk({ points: 4, mark: 100, saturated: false }), true)
+  assert.equal(isSessionSettledOk({ points: 0, mark: 100, saturated: false }), true)
+  assert.equal(isSessionSettledOk({ points: 0, mark: 0, saturated: true }), true)
+  assert.equal(
+    isSessionSettledOk({ points: 0, mark: 0, saturated: false, purpose: 'filler' }),
+    true
+  )
+})
+
+test('isSessionSettledOk：无分无成绩未封顶的积分场算失败', () => {
+  assert.equal(isSessionSettledOk({ points: 0, mark: 0, saturated: false }), false)
+  assert.equal(
+    isSessionSettledOk({ points: 0, mark: 0, saturated: false, purpose: 'points' }),
+    false
+  )
 })

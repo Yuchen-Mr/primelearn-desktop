@@ -3,6 +3,7 @@ import {
   answeredQuestionCount,
   buildFillerSessions,
   capHoldByExamLength,
+  isSessionSettledOk,
   DEFAULT_EXAM_RUN_CONFIG,
   examProgressScore,
   isExamComplete,
@@ -22,13 +23,7 @@ import {
   type PersistedExamRun,
   type PersistedExamSession
 } from './exam-session-store'
-import type {
-  AccumulateRecord,
-  ExamAchievement,
-  ExamPaper,
-  ExamSettlementResult,
-  TaskBoard
-} from './types'
+import type { ExamAchievement, ExamPaper, ExamSettlementResult, TaskBoard } from './types'
 
 /**
  * 补交串行闸门：多账号同时漏记时，补交请求排队执行，
@@ -112,12 +107,6 @@ export interface ExamLoopResult {
   complete: boolean
 }
 
-interface VerificationResult {
-  points: number
-  achievement: ExamAchievement | null
-  ledgerAvailable: boolean
-}
-
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, milliseconds)
@@ -126,8 +115,6 @@ function delay(milliseconds: number): Promise<void> {
 
 /** 题库核对结果的有效期；期间不重复请求平台。 */
 const BANK_VERIFY_CACHE_MS = 5 * 60 * 1000
-/** 积分明细读取失败后的重试等待（毫秒）；只重试一次，避免拖长复核。 */
-const LEDGER_RETRY_DELAY_MS = 2000
 
 /** 会话 ID 脱敏：保留前 6 位与后 4 位。 */
 function maskKsmxid(value: string): string {
@@ -238,6 +225,18 @@ export class ExamRunner {
 
   /** 收尾当前轮并清空界面状态。 */
   private clearRound(): void {
+    // 收尾前把未结算成功的场次挪到 pendingSessions，避免随轮次一起丢失
+    const sessions = this.state.activeRound?.sessions ?? []
+    const keep = sessions.filter((s) => s.stage !== 'verified' && !s.voidReason)
+    if (keep.length > 0) {
+      const merged = [...(this.state.pendingSessions ?? [])]
+      for (const s of keep) {
+        if (!merged.some((m) => m.ksmxid === s.ksmxid)) {
+          merged.push({ ...s, voidReason: s.voidReason ?? null })
+        }
+      }
+      this.state.pendingSessions = merged
+    }
     this.state.activeRound = null
     this.activeSession = null
     this.nextSubmitAt = null
@@ -249,6 +248,9 @@ export class ExamRunner {
     this.state = this.loadState()
     const rounds: RoundRunResult[] = []
     let noProgress = 0
+
+    // 先尝试恢复上一轮遗留的未结算场次（当日有效；不跨日）
+    await this.recoverPendingSessions()
 
     const active = this.state.activeRound
     if (active) {
@@ -661,7 +663,20 @@ export class ExamRunner {
         continue
       }
 
-      await this.submitSession(active, session)
+      try {
+        await this.submitSession(active, session)
+      } catch (error) {
+        // 单场异常只影响该场，不终止整轮/整账号
+        session.stage = 'verified'
+        session.verifiedAt = Date.now()
+        session.voidReason = `执行异常：${error instanceof Error ? error.message : String(error)}`
+        session.message = session.voidReason
+        this.onProgress?.(`【考试】${session.label} 处理异常，已隔离：${session.message}`)
+        this.activeSession = null
+        this.nextSubmitAt = null
+        this.saveState()
+        this.emitRuntime()
+      }
     }
   }
 
@@ -719,96 +734,65 @@ export class ExamRunner {
     }
 
     if (session.stage === 'submitted') {
-      try {
-        session.settlement = await this.settle(session)
-      } catch (error) {
-        session.settlement = null
-        this.onProgress?.(
-          `【考试】${session.label} 结算失败：${error instanceof Error ? error.message : String(error)}`
-        )
+      const result = await this.settleWithRetry(session)
+      session.settlement = result
+      if (!result) {
+        session.stage = 'submitted'
+        this.onProgress?.(`【考试】${session.label} 结算暂未成功，保留待重试`)
+        this.activeSession = null
+        this.nextSubmitAt = null
+        this.saveState()
+        this.emitRuntime()
+        return
       }
-      session.settledAt = Date.now()
       session.stage = 'settled'
+      session.settledAt = session.settledAt ?? Date.now()
       this.onProgress?.(
-        session.settlement
-          ? `【考试】${session.label} 结算完成：${session.settlement.score} 分，${session.settlement.passed ? '合格' : '不合格'}`
-          : `【考试】${session.label} 结算未返回结果`
+        `【考试】${session.label} 结算完成：${result.score} 分，${result.passed ? '合格' : '不合格'}`
       )
       this.saveState()
       this.emitRuntime()
     }
 
     if (session.stage === 'settled') {
-      // 补位场只为补题数/时长，积分任务已封顶，0 分属正常，不校验也不补交。
-      if ((session.purpose ?? 'points') === 'filler') {
-        session.points = 0
-        session.ledgerAvailable = true
-        session.achievement = null
-        session.message = '补位场：只补题数/时长，不计积分'
-        session.stage = 'verified'
-        session.verifiedAt = Date.now()
-        active.reviewFinishedAt = session.verifiedAt
-        this.activeSession = null
-        this.nextSubmitAt = null
-        this.onProgress?.(`【考试】${session.label} 补位场完成（只补题数/时长，不计积分）`)
-        await this.options.refreshProgress?.()
-        this.saveState()
-        this.emitRuntime()
-        return
-      }
-
+      const purpose = session.purpose ?? 'points'
       await waitUntil((session.settledAt ?? Date.now()) + this.options.reviewGapSeconds * 1000)
-      let verification = await this.verify(session)
+      let outcome = await this.readSessionOutcome(session)
+      const settledOk = (): boolean => isSessionSettledOk({ ...outcome, purpose })
 
-      // 明细里没这笔就补交；补到到账为止，maxRepairAttempts 只作防失控的安全上限。
-      while (
-        verification.ledgerAvailable &&
-        verification.points === 0 &&
-        session.repaired < this.options.maxRepairAttempts
-      ) {
+      // 未出分也未到账：只做一次「重结算」（不重交答案、不重开考）
+      if (!settledOk()) {
         session.repaired += 1
-        await waitUntil(active.lastSubmitAt + this.options.submitGapSeconds * 1000)
-        this.onProgress?.(`【考试】${session.label} 积分未到账，第 ${session.repaired} 次补交`)
-        try {
-          const submit = await withRepairLock(() =>
-            this.client.submitAnswers(session.answer, session.ksmxid)
-          )
-          active.lastSubmitAt = Date.now()
-          session.submitAt = active.lastSubmitAt
-          session.submitSuccess = submit.success
-          if (!submit.success) {
-            this.saveState()
-            break
-          }
-
-          session.stage = 'submitted'
-          this.saveState()
-          this.emitRuntime()
-          session.settlement = await withRepairLock(() => this.settle(session))
+        this.onProgress?.(
+          `【考试】${session.label} 未出分也未到账（Mark=0/流水0/已封顶=${outcome.saturated}），第 ${session.repaired} 次重结算`
+        )
+        const retry = await this.settleWithRetry(session)
+        if (retry) {
+          session.settlement = retry
           session.settledAt = Date.now()
-          session.stage = 'settled'
-          this.saveState()
-          this.emitRuntime()
-        } catch (error) {
-          this.onProgress?.(
-            `【考试】${session.label} 补交失败，先放弃本次补交：${error instanceof Error ? error.message : String(error)}`
-          )
-          this.saveState()
-          break
+          await waitUntil((session.settledAt ?? Date.now()) + this.options.reviewGapSeconds * 1000)
+          outcome = await this.readSessionOutcome(session)
         }
-
-        await waitUntil(session.settledAt + this.options.reviewGapSeconds * 1000)
-        verification = await this.verify(session)
       }
 
-      session.achievement = verification.achievement
-      session.points = verification.points
-      session.ledgerAvailable = verification.ledgerAvailable
-      session.message = verification.ledgerAvailable
-        ? verification.points > 0
-          ? `已到账 ${verification.points} 分`
-          : `补交 ${session.repaired} 次仍未到账（疑似漏记）`
-        : '积分流水不可用，未核验'
+      session.points = outcome.points
+      session.pointsCredited = outcome.points
+      session.ledgerAvailable = true
+      session.achievement =
+        outcome.mark > 0
+          ? ({
+              examDetailId: session.ksmxid,
+              examName: '',
+              examType: session.type === 2 ? '手机自测' : '手机模拟',
+              startTime: '',
+              endTime: '',
+              mark: outcome.mark
+            } as ExamAchievement)
+          : null
+      const ok = isSessionSettledOk({ ...outcome, purpose })
+      session.message = ok
+        ? `已结算：Mark=${outcome.mark}，积分 ${outcome.points}${outcome.saturated ? '（任务已封顶）' : ''}`
+        : `结算未到账：Mark=${outcome.mark}，积分 0（已重结算 ${session.repaired} 次）`
       session.stage = 'verified'
       session.verifiedAt = Date.now()
       active.reviewFinishedAt = session.verifiedAt
@@ -819,6 +803,139 @@ export class ExamRunner {
       this.saveState()
       this.emitRuntime()
     }
+  }
+
+  /** 恢复上一轮遗留的未结算场次：只重结算，不重开考、不重交答案。 */
+  private async recoverPendingSessions(): Promise<void> {
+    const pending = this.state.pendingSessions ?? []
+    if (pending.length === 0) {
+      return
+    }
+
+    const remain: PersistedExamSession[] = []
+    for (const session of pending) {
+      if (session.voidReason) {
+        continue
+      }
+      if (session.stage === 'opened') {
+        session.voidReason = '开考后未交卷，无法补结算（只保留已产生的时长）'
+        this.onProgress?.(`【考试】${session.label} 未交卷，已作废`)
+        continue
+      }
+
+      this.onProgress?.(`【考试】恢复：重试结算 ${session.label}（${session.ksmxid.slice(0, 8)}）`)
+      const result = await this.settleWithRetry(session)
+      if (result) {
+        const outcome = await this.readSessionOutcome(session)
+        session.points = outcome.points
+        session.pointsCredited = outcome.points
+        session.message = `恢复结算：Mark=${outcome.mark}，积分 ${outcome.points}`
+        session.stage = 'verified'
+        session.verifiedAt = Date.now()
+        this.onProgress?.(`【考试】恢复成功 ${session.label}：${session.message}`)
+      } else {
+        remain.push(session)
+      }
+    }
+
+    this.state.pendingSessions = remain
+    this.saveState()
+    if (remain.length > 0) {
+      this.onProgress?.(`【考试】仍有 ${remain.length} 场未结算成功，等下一轮扫描再试`)
+    }
+  }
+
+  /** 结算当天截止时间（23:45，不跨日）。 */
+  private settleDeadline(): number {
+    const now = new Date()
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 45, 0, 0).getTime()
+  }
+
+  /** 结算重试：多次退避，且每次先读 Mark/流水做幂等跳过。 */
+  private async settleWithRetry(
+    session: PersistedExamSession
+  ): Promise<ExamSettlementResult | null> {
+    const delays = [0, 5_000, 15_000, 45_000, 120_000]
+    const deadline = this.settleDeadline()
+    let lastError: unknown = null
+
+    for (let attempt = 0; attempt < delays.length; attempt += 1) {
+      if (Date.now() > deadline) {
+        this.onProgress?.(`【考试】${session.label} 已过当日结算截止（23:45），停止重试`)
+        break
+      }
+      const wait = delays[attempt]
+      if (wait > 0) {
+        await delay(wait)
+      }
+
+      try {
+        const known = await this.readSessionOutcome(session)
+        if (known.mark > 0 || known.points > 0) {
+          return {
+            success: true,
+            score: known.mark,
+            passed: known.mark >= 60,
+            message: '已结算（复核命中）'
+          }
+        }
+      } catch {
+        // 读取失败不阻塞结算
+      }
+
+      try {
+        session.settleAttempts = (session.settleAttempts ?? 0) + 1
+        const result = await withRepairLock(() => this.settle(session))
+        session.settledAt = Date.now()
+        return result
+      } catch (error) {
+        lastError = error
+        this.onProgress?.(
+          `【考试】${session.label} 结算失败（第 ${session.settleAttempts ?? 0} 次）：${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
+
+    if (lastError) {
+      this.onProgress?.(`【考试】${session.label} 结算暂未成功，保留待重试`)
+    }
+    return null
+  }
+
+  /** 读取某场的真实结果：积分流水 + 成绩 Mark + 该任务是否已封顶。 */
+  private async readSessionOutcome(
+    session: PersistedExamSession
+  ): Promise<{ points: number; mark: number; saturated: boolean }> {
+    let points = 0
+    try {
+      const rows = await this.client.getRecentAccumulate(100, 1)
+      points = rows
+        .filter((r) => r.examDetailId.toLowerCase() === session.ksmxid.toLowerCase())
+        .reduce((sum, r) => sum + r.accumulate, 0)
+    } catch {
+      // 流水不可用时由 Mark 兜底
+    }
+
+    let mark = 0
+    try {
+      const list = await this.client.getAchievements(session.type === 2 ? '手机自测' : '手机模拟')
+      const hit = list.find((x) => x.examDetailId.toLowerCase() === session.ksmxid.toLowerCase())
+      mark = hit?.mark ?? 0
+    } catch {
+      // 成绩不可用时保持 0
+    }
+
+    let saturated = false
+    try {
+      const board = await this.client.getTaskBoard()
+      const criterion = session.type === 1 ? 'MockExam' : 'MobileExam'
+      const item = board.items.find((i) => i.criterion === criterion)
+      saturated = !!item && item.curAccumulate >= item.maxAccumulate
+    } catch {
+      // 任务板不可用时按未封顶处理
+    }
+
+    return { points, mark, saturated }
   }
 
   private async resolvePaper(paperId?: string): Promise<ExamPaper | null> {
@@ -936,43 +1053,6 @@ export class ExamRunner {
     while (Date.now() < timestamp && !this.forcedSubmissions.has(ksmxid)) {
       await delay(Math.min(2_000, Math.max(200, timestamp - Date.now())))
     }
-  }
-
-  private async verify(session: PersistedExamSession): Promise<VerificationResult> {
-    let ledgerAvailable = true
-    let records: AccumulateRecord[] = []
-    // 明细接口偶发抖动（超时/网络重置）：重试一次，
-    // 避免把「接口暂时不可用」误判成「未核验」，导致该场积分查不到。
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
-      try {
-        records = await this.client.getRecentAccumulate(100, 1)
-        ledgerAvailable = true
-        break
-      } catch {
-        ledgerAvailable = false
-        if (attempt < 2) {
-          this.onProgress?.('【考试】积分明细读取失败，2 秒后重试')
-          await waitUntil(Date.now() + LEDGER_RETRY_DELAY_MS)
-        }
-      }
-    }
-
-    let achievements: ExamAchievement[] = []
-    try {
-      achievements = await this.client.getAchievements(session.type === 2 ? '手机自测' : '手机模拟')
-    } catch {
-      // 学习统计读取失败不影响流水判断。
-    }
-
-    const points = records
-      .filter((record) => record.examDetailId.toLowerCase() === session.ksmxid.toLowerCase())
-      .reduce((sum, record) => sum + record.accumulate, 0)
-    const achievement =
-      achievements.find(
-        (item) => item.examDetailId.toLowerCase() === session.ksmxid.toLowerCase()
-      ) ?? null
-
-    return { points, achievement, ledgerAvailable }
   }
 
   private loadState(): PersistedExamRun {
