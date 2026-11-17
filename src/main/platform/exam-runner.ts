@@ -448,13 +448,25 @@ export class ExamRunner {
       )
     }
 
-    this.onProgress?.(
-      `【手机练习】已答 ${questionsAfter} 题（本轮 +${questionsAfter - questionsBefore}）`
-    )
+    const exercisesItem = after.items.find((item) => item.criterion === 'MobileExercises')
+    const exercisesPoints = exercisesItem?.curAccumulate ?? 0
+    const exercisesMax = exercisesItem?.maxAccumulate ?? 0
+    const fullQuestions = exercisesMax * (this.options.exercisesQuestionsPerPoint || 50)
+    const questionsThisRound = questionsAfter - questionsBefore
+    if (exercisesMax > 0) {
+      const reached = exercisesPoints >= exercisesMax
+      this.onProgress?.(
+        reached
+          ? `【手机练习】得 ${exercisesPoints}/${exercisesMax} 分（已满），今日已答 ${questionsAfter} 题（本轮 +${questionsThisRound}；满分线 ${fullQuestions} 题）`
+          : `【手机练习】得 ${exercisesPoints}/${exercisesMax} 分，今日已答 ${questionsAfter} 题（本轮 +${questionsThisRound}，还差 ${Math.max(0, fullQuestions - questionsAfter)} 题满分）`
+      )
+    } else {
+      this.onProgress?.(`【手机练习】今日已答 ${questionsAfter} 题（本轮 +${questionsThisRound}）`)
+    }
 
     if (missedQuestions > 0) {
       this.onProgress?.(
-        `【手机练习】题数少记 ${missedQuestions} 题（期望 ${expectedQuestions}、实际 ${questionsAfter - questionsBefore}），下一轮补场次`
+        `【手机练习】题数少记 ${missedQuestions} 题（本轮计划 ${expectedQuestions} 题、平台实际记 ${questionsThisRound}），下一轮补场次`
       )
     }
 
