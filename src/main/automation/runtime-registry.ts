@@ -125,9 +125,11 @@ export class RuntimeRegistry {
           : item.curAccumulate >= item.maxAccumulate
       const status: RuntimeStepStatus = done
         ? 'done'
-        : step.status === 'active'
-          ? 'active'
-          : 'pending'
+        : step.status === 'failed' || step.status === 'blocked'
+          ? step.status
+          : step.status === 'active'
+            ? 'active'
+            : 'pending'
       const message =
         task.criterion === 'CheckIn'
           ? done
