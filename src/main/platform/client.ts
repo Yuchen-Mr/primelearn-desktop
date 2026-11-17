@@ -73,10 +73,23 @@ export interface TaskBoardSnapshot {
   todayPoints: number | null
 }
 
-/** 视频学习开放时间：21:00–06:00（平台提示：因系统带宽不足，6 点至 21 点不开放）。 */
+/** 平台建议的视频学习时段：21:00–06:00（仅前端弹窗提示，接口不校验）。 */
 export function isVideoWindowOpen(date = new Date()): boolean {
   const hour = date.getHours()
   return hour >= 21 || hour < 6
+}
+
+/**
+ * 是否按平台建议时段严格拦截视频学习。
+ * 默认不拦（待白天实测确认真正的可做时段）；设 PRIMELEARN_VIDEO_WINDOW_STRICT=1 开启。
+ */
+export function isVideoWindowEnforced(): boolean {
+  return process.env.PRIMELEARN_VIDEO_WINDOW_STRICT === '1'
+}
+
+/** 当前是否应跳过视频：仅当开启严格模式且不在建议时段。 */
+export function shouldSkipVideoByWindow(date = new Date()): boolean {
+  return isVideoWindowEnforced() && !isVideoWindowOpen(date)
 }
 
 function formatDate(date: Date): string {
@@ -299,7 +312,7 @@ export class PlatformClient {
 
   /** 视频学习：窗口内读取分类/课件/章节并上报时长。 */
   async studyVideo(): Promise<TaskOutcome> {
-    if (!isVideoWindowOpen()) {
+    if (shouldSkipVideoByWindow()) {
       return {
         task: '视频学习',
         status: 'skipped',

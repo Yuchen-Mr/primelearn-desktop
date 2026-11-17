@@ -1,4 +1,4 @@
-﻿import { isVideoWindowOpen, type PlatformClient } from '../platform/client'
+﻿import { shouldSkipVideoByWindow, type PlatformClient } from '../platform/client'
 import { answeredQuestionCount, isExamComplete, isTaskComplete } from '../platform/exam-planner'
 import { ExamRunner, type ExamRunnerOptions } from '../platform/exam-runner'
 import { todayKey, type ExamSessionStore } from '../platform/exam-session-store'
@@ -141,8 +141,13 @@ export class DailyOrchestrator {
 
     if (this.phaseDone(state, 'video') || isTaskComplete(board, 'Course')) {
       record('video', 'skipped', '今日已完成', true)
-    } else if (!isVideoWindowOpen(this.now())) {
-      record('video', 'skipped', '平台提示：因系统带宽不足，视频学习不在 6 点至 21 点开放', false)
+    } else if (shouldSkipVideoByWindow(this.now())) {
+      record(
+        'video',
+        'skipped',
+        '因系统带宽不足，视频学习不在 6 点至 21 点开放，以免影响正常考试及练习',
+        false
+      )
     } else {
       this.options.onStep?.('video', 'active', '正在上报视频学习')
       const outcome = await this.client.studyVideo()

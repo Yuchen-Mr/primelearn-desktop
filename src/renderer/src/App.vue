@@ -183,7 +183,7 @@ const reconciliationWarn = computed(
   () => reconciliation.value !== '—' && reconciliation.value !== '全部到账'
 )
 
-/** 视频学习只在 21:00–08:00 开放。 */
+/** 视频学习时段：平台前端提示 6 点至 21 点不开放，接口不校验；默认不拦截。 */
 function videoWindowOpen(at: number): boolean {
   const hour = new Date(at).getHours()
   return hour >= 21 || hour < 8
