@@ -846,7 +846,7 @@ export class ExamRunner {
       if (!settledOk()) {
         session.repaired += 1
         this.onProgress?.(
-          `【考试】结算 ${session.label}：未出分也未到账（Mark 0、流水 0、已封顶=${outcome.saturated}），第 ${session.repaired} 次重结算`
+          `【考试】结算 ${session.label}：未出分也未到账（成绩 0、流水 0、已封顶=${outcome.saturated}），第 ${session.repaired} 次重结算`
         )
         const retry = await this.settleWithRetry(session)
         if (retry) {
@@ -876,11 +876,11 @@ export class ExamRunner {
         ? purpose === 'filler'
           ? '补位场完成（只补练习时长/手机练习题数，不计积分）'
           : outcome.points > 0
-            ? `已到账 ${outcome.points} 分（Mark ${outcome.mark}）`
+            ? `已到账 ${outcome.points} 分（成绩 ${outcome.mark}）`
             : outcome.saturated
-              ? `任务已封顶（Mark ${outcome.mark}）`
-              : `已出分 Mark ${outcome.mark}，积分未到账`
-        : `未到账（Mark ${outcome.mark}、任务未封顶），已重结算 ${session.repaired} 次`
+              ? `任务已封顶（成绩 ${outcome.mark}）`
+              : `已出分（成绩 ${outcome.mark}），积分未到账`
+        : `未到账（成绩 ${outcome.mark}、任务未封顶），已重结算 ${session.repaired} 次`
       session.stage = 'verified'
       session.verifiedAt = Date.now()
       active.reviewFinishedAt = session.verifiedAt
@@ -947,7 +947,7 @@ export class ExamRunner {
         const outcome = await this.readSessionOutcome(session)
         session.points = outcome.points
         session.pointsCredited = outcome.points
-        session.message = `恢复结算：Mark=${outcome.mark}，积分 ${outcome.points}`
+        session.message = `恢复结算：成绩 ${outcome.mark}，积分 ${outcome.points}`
         session.stage = 'verified'
         session.verifiedAt = Date.now()
         this.onProgress?.(`【考试】恢复 ${session.label}：${session.message}`)
