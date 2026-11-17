@@ -67,6 +67,8 @@ export interface ExamRunnerOptions extends ExamRunConfig {
   signal?: AbortSignal
   /** 每场复核后刷新界面进度（任务板 + 今日积分）。 */
   refreshProgress?: () => Promise<void>
+  /** 结构化埋点；每场关键阶段一条。 */
+  onTelemetry?: (event: Record<string, unknown>) => void
 }
 
 export interface SessionRunResult {
@@ -660,11 +662,25 @@ export class ExamRunner {
         lastActionAt = Date.now()
         this.saveState()
         this.emitRuntime()
+        this.options.onTelemetry?.({
+          kind: 'exam_opened',
+          label: item.label,
+          ksmxid,
+          type: item.type,
+          purpose: item.purpose ?? 'points',
+          questionCount,
+          examLengthMinutes: page.examLengthMinutes
+        })
       } catch (error) {
         lastActionAt = Date.now()
         this.onProgress?.(
           `【考试】${item.label} 开考失败：${error instanceof Error ? error.message : String(error)}`
         )
+        this.options.onTelemetry?.({
+          kind: 'exam_open_failed',
+          label: item.label,
+          error: error instanceof Error ? error.message : String(error)
+        })
       }
     }
   }
@@ -844,6 +860,17 @@ export class ExamRunner {
       this.activeSession = null
       this.nextSubmitAt = null
       this.onProgress?.(`【考试】${session.label} 复核：${session.message}`)
+      this.options.onTelemetry?.({
+        kind: 'session_verified',
+        label: session.label,
+        ksmxid: session.ksmxid,
+        type: session.type,
+        purpose: session.purpose ?? 'points',
+        mark: outcome.mark,
+        points: outcome.points,
+        saturated: outcome.saturated,
+        ok
+      })
       await this.options.refreshProgress?.()
       this.saveState()
       this.emitRuntime()
@@ -949,11 +976,28 @@ export class ExamRunner {
 
       try {
         session.settleAttempts = (session.settleAttempts ?? 0) + 1
+        const attemptStartedAt = Date.now()
         const result = await withRepairLock(() => this.settle(session))
         session.settledAt = Date.now()
+        this.options.onTelemetry?.({
+          kind: 'settle_ok',
+          label: session.label,
+          ksmxid: session.ksmxid,
+          attempt: session.settleAttempts,
+          elapsedMs: Date.now() - attemptStartedAt,
+          score: result.score,
+          passed: result.passed
+        })
         return result
       } catch (error) {
         lastError = error
+        this.options.onTelemetry?.({
+          kind: 'settle_failed',
+          label: session.label,
+          ksmxid: session.ksmxid,
+          attempt: session.settleAttempts,
+          error: error instanceof Error ? error.message : String(error)
+        })
         this.onProgress?.(
           `【考试】${session.label} 结算失败（第 ${session.settleAttempts ?? 0} 次）：${error instanceof Error ? error.message : String(error)}`
         )

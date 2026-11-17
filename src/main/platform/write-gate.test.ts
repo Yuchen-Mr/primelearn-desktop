@@ -50,3 +50,20 @@ test('WriteGate 排队超时会抛 WriteGateTimeoutError', async () => {
   )
   await first
 })
+
+test('WriteGate 有界并发：并发上限 2 时最多 2 个同时执行', async () => {
+  const gate = new WriteGate(60_000, 2)
+  let running = 0
+  let maxRunning = 0
+  await Promise.all(
+    [1, 2, 3, 4].map(() =>
+      gate.run(async () => {
+        running += 1
+        maxRunning = Math.max(maxRunning, running)
+        await delay(20)
+        running -= 1
+      })
+    )
+  )
+  assert.equal(maxRunning, 2)
+})

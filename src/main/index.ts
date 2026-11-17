@@ -20,6 +20,7 @@ import { DailyOrchestrator } from './automation/daily-orchestrator'
 import { DailyRunStore } from './automation/daily-run-store'
 import { DailyScheduler } from './automation/daily-scheduler'
 import { RuntimeRegistry } from './automation/runtime-registry'
+import { TelemetryWriter } from './logging/telemetry'
 import { computeRunDeadline } from './automation/run-window'
 import { registerAccountIpc } from './ipc/accounts'
 import { LicenseCache } from './license/license-cache'
@@ -436,7 +437,7 @@ function createDailyScheduler(
         return false
       }
 
-      const gate = new WriteGate()
+      const gate = new WriteGate(60_000, 2)
       const deadlineAt = computeRunDeadline()
       send(
         `本次截止时间：${new Date(deadlineAt).toLocaleTimeString('zh-CN', { hour12: false })}` +
@@ -553,118 +554,130 @@ function createDailyScheduler(
 
       // 第二步：多账号并行执行；挂机等待并行，平台写请求由 gate 串行。
       let anyCompleted = false
+      const telemetry = new TelemetryWriter(join(dataDir, 'telemetry'))
+      const staggerMs =
+        Math.max(0, Number(process.env.PRIMELEARN_ACCOUNT_STAGGER_SECONDS ?? 90)) * 1000
       await Promise.all(
-        prepared.map(async ({ account, label, client, accountKey, progressStore, signDays }) => {
-          if (signal.aborted) {
-            send('已收到停止指令，该账号未开始执行', label)
-            return
-          }
-
-          try {
-            const orchestrator = new DailyOrchestrator(
-              client,
-              {
-                accountKey,
-                store: new DailyRunStore(
-                  join(dataDir, 'daily-runs', `${storeFileKey(accountKey)}.json`)
-                ),
-                examStore: new ExamSessionStore(
-                  join(dataDir, 'exam-runs', `${storeFileKey(accountKey)}.json`)
-                ),
-                examOptions: {
-                  createGapSeconds: examSettings.createGapMinutes * 60,
-                  submitGapSeconds: examSettings.submitGapMinutes * 60,
-                  reviewGapSeconds: examSettings.reviewGapMinutes * 60,
-                  maxRounds: examSettings.maxRounds,
-                  maxRepairAttempts: examSettings.maxRepairAttempts,
-                  requiredStudySeconds: examSettings.requiredStudyMinutes * 60,
-                  stopWhenNoProgress: examSettings.stopWhenNoProgress,
-                  bankId: examSettings.bankId,
-                  bankAlignedAt: Date.now(),
-                  paperMeta,
-                  paperId: examSettings.paperId || undefined,
-                  deadlineAt,
-                  submitGapJitterSeconds: 5,
-                  ...(holdOverrideSeconds && holdOverrideSeconds > 0
-                    ? { holdOverrideSeconds }
-                    : {}),
-                  ...(forcedSessions !== undefined ? { forcedSessions } : {}),
-                  refreshProgress: async () => {
-                    try {
-                      const latest = await client.refreshFirstIndex()
-                      const latestBoard = await client.getTaskBoard()
-                      progressStore.save(
-                        createProgressSnapshot(
-                          accountKey,
-                          latestBoard,
-                          latest.todayPoints,
-                          todayKey(),
-                          signDays
-                        )
-                      )
-                    } catch {
-                      // 刷新失败不打断运行，界面下次复核再刷新
-                    }
-                  },
-                  onState: (state) => runtime.setExam(account.id, state),
-                  signal
-                },
-                knowledgePreset: {
-                  articleId: examSettings.readingArticleId || undefined,
-                  articleTitle: examSettings.readingArticleTitle || undefined,
-                  fallback: examSettings.readingFallback
-                },
-                skipLogin: true,
-                checkinRetries: checkinRetries ?? 5,
-                checkinRetryDelayMs: (checkinDelaySeconds ?? 300) * 1000,
-                signal,
-                onStep: (phase, status, message) => runtime.step(account.id, phase, status, message)
-              },
-              (message) => send(message, label)
-            )
-            const result = await orchestrator.run()
-            if (result.complete) {
-              anyCompleted = true
+        prepared.map(
+          async ({ account, label, client, accountKey, progressStore, signDays }, index) => {
+            if (index > 0 && staggerMs > 0) {
+              // 账号错峰启动，避免多账号同秒开考/结算造成洪峰
+              send(`账号错峰：延迟 ${Math.round((index * staggerMs) / 1000)} 秒后开始`, label)
+              await new Promise((resolve) => setTimeout(resolve, index * staggerMs))
             }
-            accounts.markResult(account.id, result.complete ? '完成' : '未完成')
-            runtime.finish(
-              account.id,
-              result.complete ? 'completed' : 'idle',
-              result.complete ? '今日 7 项任务全部完成' : '今日任务未全部完成'
-            )
-            send(
-              result.complete
-                ? '今日完成：7 项任务全部达成'
-                : `今日未完成：${describeBoardGaps(result.board)}`,
-              label
-            )
+            if (signal.aborted) {
+              send('已收到停止指令，该账号未开始执行', label)
+              return
+            }
 
-            // 跑完补一次今日积分，界面上看到的是结算后的值。
             try {
-              const firstIndex = await client.refreshFirstIndex()
-              progressStore.save(
-                createProgressSnapshot(
+              const orchestrator = new DailyOrchestrator(
+                client,
+                {
                   accountKey,
-                  result.board,
-                  firstIndex.todayPoints,
-                  todayKey(),
-                  signDays
+                  store: new DailyRunStore(
+                    join(dataDir, 'daily-runs', `${storeFileKey(accountKey)}.json`)
+                  ),
+                  examStore: new ExamSessionStore(
+                    join(dataDir, 'exam-runs', `${storeFileKey(accountKey)}.json`)
+                  ),
+                  examOptions: {
+                    createGapSeconds: examSettings.createGapMinutes * 60,
+                    submitGapSeconds: examSettings.submitGapMinutes * 60,
+                    reviewGapSeconds: examSettings.reviewGapMinutes * 60,
+                    maxRounds: examSettings.maxRounds,
+                    maxRepairAttempts: examSettings.maxRepairAttempts,
+                    requiredStudySeconds: examSettings.requiredStudyMinutes * 60,
+                    stopWhenNoProgress: examSettings.stopWhenNoProgress,
+                    bankId: examSettings.bankId,
+                    bankAlignedAt: Date.now(),
+                    paperMeta,
+                    paperId: examSettings.paperId || undefined,
+                    deadlineAt,
+                    submitGapJitterSeconds: 5,
+                    ...(holdOverrideSeconds && holdOverrideSeconds > 0
+                      ? { holdOverrideSeconds }
+                      : {}),
+                    ...(forcedSessions !== undefined ? { forcedSessions } : {}),
+                    refreshProgress: async () => {
+                      try {
+                        const latest = await client.refreshFirstIndex()
+                        const latestBoard = await client.getTaskBoard()
+                        progressStore.save(
+                          createProgressSnapshot(
+                            accountKey,
+                            latestBoard,
+                            latest.todayPoints,
+                            todayKey(),
+                            signDays
+                          )
+                        )
+                      } catch {
+                        // 刷新失败不打断运行，界面下次复核再刷新
+                      }
+                    },
+                    onTelemetry: (event) => telemetry.write({ ...event, accountKey }),
+                    onState: (state) => runtime.setExam(account.id, state),
+                    signal
+                  },
+                  knowledgePreset: {
+                    articleId: examSettings.readingArticleId || undefined,
+                    articleTitle: examSettings.readingArticleTitle || undefined,
+                    fallback: examSettings.readingFallback
+                  },
+                  skipLogin: true,
+                  checkinRetries: checkinRetries ?? 5,
+                  checkinRetryDelayMs: (checkinDelaySeconds ?? 300) * 1000,
+                  signal,
+                  onStep: (phase, status, message) =>
+                    runtime.step(account.id, phase, status, message)
+                },
+                (message) => send(message, label)
+              )
+              const result = await orchestrator.run()
+              if (result.complete) {
+                anyCompleted = true
+              }
+              accounts.markResult(account.id, result.complete ? '完成' : '未完成')
+              runtime.finish(
+                account.id,
+                result.complete ? 'completed' : 'idle',
+                result.complete ? '今日 7 项任务全部完成' : '今日任务未全部完成'
+              )
+              send(
+                result.complete
+                  ? '今日完成：7 项任务全部达成'
+                  : `今日未完成：${describeBoardGaps(result.board)}`,
+                label
+              )
+
+              // 跑完补一次今日积分，界面上看到的是结算后的值。
+              try {
+                const firstIndex = await client.refreshFirstIndex()
+                progressStore.save(
+                  createProgressSnapshot(
+                    accountKey,
+                    result.board,
+                    firstIndex.todayPoints,
+                    todayKey(),
+                    signDays
+                  )
                 )
-              )
+              } catch (error) {
+                console.log(
+                  `[进度] 刷新今日积分失败：${error instanceof Error ? error.message : String(error)}`
+                )
+              }
             } catch (error) {
-              console.log(
-                `[进度] 刷新今日积分失败：${error instanceof Error ? error.message : String(error)}`
-              )
+              accounts.markResult(account.id, '失败')
+              const detail = error instanceof Error ? error.message : String(error)
+              runtime.fail(account.id, detail)
+              send(`执行失败：${detail}`, label)
+              // 账号失败时通知，不打断其余账号运行
+              showAppNotification('PrimeLearn', `${label} 执行失败：${detail}`)
             }
-          } catch (error) {
-            accounts.markResult(account.id, '失败')
-            const detail = error instanceof Error ? error.message : String(error)
-            runtime.fail(account.id, detail)
-            send(`执行失败：${detail}`, label)
-            // 账号失败时通知，不打断其余账号运行
-            showAppNotification('PrimeLearn', `${label} 执行失败：${detail}`)
           }
-        })
+        )
       )
 
       // 至少有一个账号完成才算本轮成功，用于失败退避

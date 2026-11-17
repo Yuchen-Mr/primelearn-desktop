@@ -663,11 +663,15 @@ export class PlatformClient {
   /** 模拟考试结算。 */
   async settleMockExam(ksmxid: string): Promise<ExamSettlementResult> {
     const body = await this.write(() =>
-      this.http.postForm('/Home/CEndTimeMobil', {
-        ksmxid,
-        mxid2: '',
-        mxid3: ''
-      })
+      this.http.postForm(
+        '/Home/CEndTimeMobil',
+        {
+          ksmxid,
+          mxid2: '',
+          mxid3: ''
+        },
+        { timeoutMs: 60_000 }
+      )
     )
     return parseSettlement(body)
   }
@@ -676,11 +680,15 @@ export class PlatformClient {
   async settleMobileExam(ksmxid: string, rsaPublicKeyXml: string): Promise<ExamSettlementResult> {
     const { mxid2, mxid3 } = createMobileSettlementPayload(ksmxid, rsaPublicKeyXml)
     const body = await this.write(() =>
-      this.http.postForm('/Home/CEndTimeOne', {
-        ksmxid,
-        mxid2,
-        mxid3
-      })
+      this.http.postForm(
+        '/Home/CEndTimeOne',
+        {
+          ksmxid,
+          mxid2,
+          mxid3
+        },
+        { timeoutMs: 60_000 }
+      )
     )
     return parseSettlement(body)
   }
