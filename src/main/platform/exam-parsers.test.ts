@@ -51,6 +51,12 @@ test('parseExamPage 解析 vData 关键字段', () => {
   assert.equal(page.examTypeName, 'N')
 })
 
+test('parseExamPage 解析 ExamLength（单场考试时长上限）', () => {
+  const record = { AllCount: 1, AllQuestionArray: 'q1', my: '', ExamLength: '60' }
+  const page = parseExamPage(`<script>var vData=${JSON.stringify(record)};</script>`)
+  assert.equal(page.examLengthMinutes, 60)
+})
+
 test('parseExamPage 缺少题目数组抛错', () => {
   const record = { AllCount: 0, my: '<RSAKeyValue/>' }
   assert.throws(

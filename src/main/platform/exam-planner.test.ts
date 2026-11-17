@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   answeredQuestionCount,
+  capHoldByExamLength,
   buildFillerSessions,
   DEFAULT_EXAM_RUN_CONFIG,
   examProgressScore,
@@ -189,4 +190,14 @@ test('buildFillerSessions：模拟偏多时优先补手机', () => {
   const extra = buildFillerSessions({ mock: 4, mobile: 1 }, 6)
   assert.equal(extra[0].type, 2)
   assert.equal(extra[0].label, '手机考试第 2 场')
+})
+
+test('capHoldByExamLength：60 分钟卷最多挂 3540 秒（留 60 秒缓冲）', () => {
+  assert.equal(capHoldByExamLength(5400, 60), 3540)
+  assert.equal(capHoldByExamLength(1860, 60), 1860)
+})
+
+test('capHoldByExamLength：未知时长时原样返回', () => {
+  assert.equal(capHoldByExamLength(1860, 0), 1860)
+  assert.equal(capHoldByExamLength(1860, Number.NaN), 1860)
 })

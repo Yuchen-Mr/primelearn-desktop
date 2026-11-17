@@ -1,6 +1,15 @@
 import type { TaskBoard, TaskItem } from './types'
 
 /** 单轮考试执行配置；对应原型里的场次与间隔设置。 */
+/** 按平台考试时长裁剪挂机秒数：hold ≤ 考试时长 - 60 秒缓冲（不足 0 则取 0）。 */
+export function capHoldByExamLength(holdSeconds: number, examLengthMinutes: number): number {
+  if (!Number.isFinite(examLengthMinutes) || examLengthMinutes <= 0) {
+    return Math.max(0, Math.trunc(holdSeconds))
+  }
+  const ceiling = Math.max(0, Math.trunc(examLengthMinutes) * 60 - 60)
+  return Math.max(0, Math.min(Math.trunc(holdSeconds), ceiling))
+}
+
 export interface ExamRunConfig {
   maxSessions: 2 | 4 | 8
   createGapSeconds: number

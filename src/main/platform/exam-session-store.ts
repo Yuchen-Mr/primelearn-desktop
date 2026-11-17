@@ -14,6 +14,14 @@ export interface PersistedExamSession {
   style: 0 | 1
   /** points=为积分开考；filler=补题数/时长的补位场。旧数据可能缺省。 */
   purpose?: 'points' | 'filler'
+  /** 本场考试时长上限（分钟，来自考试页 ExamLength）；缺失表示未知。 */
+  examLengthMinutes?: number
+  /** 结算尝试次数（用于重试与审计）。 */
+  settleAttempts?: number
+  /** 已确认到账的积分（幂等重放依据）。 */
+  pointsCredited?: number
+  /** 作废原因；有值即视为终态，不再重试。 */
+  voidReason?: string | null
   answer: string
   rsaPublicKeyXml: string
   openedAt: number

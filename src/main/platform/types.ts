@@ -110,6 +110,8 @@ export interface ExamPaper {
 /** 考试页 vData 的关键字段。 */
 export interface ExamPageInfo {
   allCount: number
+  /** 本场考试时长上限（分钟，来自 vData.ExamLength）；0/缺失表示未知。 */
+  examLengthMinutes: number
   allQuestionArray: string
   rsaPublicKeyXml: string
   code: string

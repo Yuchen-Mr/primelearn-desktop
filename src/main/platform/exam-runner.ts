@@ -2,6 +2,7 @@ import type { PlatformClient } from './client'
 import {
   answeredQuestionCount,
   buildFillerSessions,
+  capHoldByExamLength,
   DEFAULT_EXAM_RUN_CONFIG,
   examProgressScore,
   isExamComplete,
@@ -621,6 +622,10 @@ export class ExamRunner {
           type: item.type,
           style: item.style,
           purpose: item.purpose ?? 'points',
+          examLengthMinutes: page.examLengthMinutes,
+          settleAttempts: 0,
+          pointsCredited: 0,
+          voidReason: null,
           answer,
           rsaPublicKeyXml: page.rsaPublicKeyXml,
           openedAt: Date.now(),
@@ -664,7 +669,8 @@ export class ExamRunner {
     active: PersistedExamRound,
     session: PersistedExamSession
   ): Promise<void> {
-    const holdSeconds = this.options.holdOverrideSeconds ?? active.plan.holdSeconds
+    const rawHoldSeconds = this.options.holdOverrideSeconds ?? active.plan.holdSeconds
+    const holdSeconds = capHoldByExamLength(rawHoldSeconds, session.examLengthMinutes ?? 0)
 
     if (session.stage === 'opened') {
       const target = session.openedAt + Math.max(0, holdSeconds) * 1000

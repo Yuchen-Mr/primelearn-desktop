@@ -101,6 +101,7 @@ export function parseExamPage(html: string): ExamPageInfo {
 
   return {
     allCount: readNumber(record, ['AllCount', 'allCount']),
+    examLengthMinutes: readNumber(record, ['ExamLength', 'examLength']),
     allQuestionArray,
     rsaPublicKeyXml: readString(record, ['my']),
     code: readString(record, ['Code', 'code']),
