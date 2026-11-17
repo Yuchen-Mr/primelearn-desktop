@@ -162,7 +162,7 @@ function statusClass(cls: string): string {
         </div>
       </template>
 
-      <div v-else>
+      <div>
         <dl class="kv">
           <dt>最后校验</dt>
           <dd>{{ view.lastLoginText }}</dd>
