@@ -430,7 +430,7 @@ function createDailyScheduler(
         }
 
         runtime.step(account.id, 'login', 'blocked', `授权不可用：${verdict.message}`)
-        send(`已跳过：${verdict.message}`, account.name)
+        send(`本次不执行：${verdict.message}`, account.name)
       }
 
       if (runnable.length === 0) {
@@ -531,7 +531,7 @@ function createDailyScheduler(
               }
             )
             if (!bank.ok) {
-              throw new Error(`题库切换失败，已跳过该账号今日任务：${bank.message}`)
+              throw new Error(`题库切换失败，该账号今日任务不执行：${bank.message}`)
             }
             runtime.step(
               account.id,

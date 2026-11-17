@@ -603,12 +603,12 @@ export class ExamRunner {
       }
 
       if (this.options.signal?.aborted) {
-        this.onProgress?.('【考试】已收到停止指令，跳过剩余开考')
+        this.onProgress?.('【考试】已收到停止指令，不再开剩余场次')
         break
       }
 
       if (this.shouldStopOpening() || todayKey() !== this.state.dateKey) {
-        this.onProgress?.('【考试】临近截止时间或已跨天，跳过剩余开考')
+        this.onProgress?.('【考试】临近截止时间或已跨天，不再开剩余场次')
         break
       }
 
@@ -1076,7 +1076,7 @@ export class ExamRunner {
     }
 
     if (!paperId) {
-      throw new Error('未设置可考试卷，已跳过该账号')
+      throw new Error('未设置可考试卷，该账号本次不执行')
     }
 
     const matched = papers.find((item) => item.paperId === paperId)
@@ -1084,7 +1084,7 @@ export class ExamRunner {
       return matched
     }
 
-    throw new Error('预设试卷不在当前可考卷列表中，已跳过该账号')
+    throw new Error('预设试卷不在当前可考卷列表中，该账号本次不执行')
   }
 
   /** 核对预设题库；不一致时切换并复核，失败抛错跳过该账号。 */
@@ -1106,7 +1106,7 @@ export class ExamRunner {
       { signal: this.options.signal }
     )
     if (!result.ok) {
-      throw new Error(`题库复核失败，已跳过该账号：${result.message}`)
+      throw new Error(`题库复核失败，该账号本次不执行：${result.message}`)
     }
 
     this.lastBankVerifiedAt = Date.now()

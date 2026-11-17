@@ -55,7 +55,7 @@ const PHASE_LABELS: Record<DailyPhaseName, string> = {
 
 const STATUS_LABELS: Record<DailyPhaseResult['status'], string> = {
   completed: '完成',
-  skipped: '跳过',
+  skipped: '未执行',
   failed: '失败',
   blocked: '阻塞',
   pending: '待执行'
@@ -112,18 +112,19 @@ export class DailyOrchestrator {
       this.options.store.save(state)
       phases.push({ phase, status, message })
 
-      // 已完成的阶段不再打“跳过”这类噪音日志，只更新状态条
-      const silent =
-        status === 'skipped' &&
-        (message === '今日已完成' || message === '任务已完成' || message === '今日已经完成')
-      if (!silent) {
-        const text =
-          status === 'skipped' && message.includes('视频窗口')
+      // 跳过类日志不再出现“跳过”字样：已有结果的直接说结果，未到窗口的说稍后补跑
+      if (status === 'skipped') {
+        this.onProgress?.(
+          message.includes('视频窗口')
             ? `${PHASE_LABELS[phase]}：稍后补跑（${message}）`
-            : message
-              ? `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}（${message}）`
-              : `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}`
-        this.onProgress?.(text)
+            : `${PHASE_LABELS[phase]}：${message || '本次未执行'}`
+        )
+      } else {
+        this.onProgress?.(
+          message
+            ? `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}（${message}）`
+            : `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}`
+        )
       }
       this.options.onStep?.(phase, status === 'completed' ? 'done' : status, message)
     }

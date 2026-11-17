@@ -147,7 +147,7 @@ export class DailyScheduler {
 
   private async execute(trigger: SchedulerTrigger): Promise<void> {
     if (this.running) {
-      this.log('上一轮仍在执行，跳过本次扫描')
+      this.log('上一轮仍在执行，本次扫描延后')
       return
     }
 
