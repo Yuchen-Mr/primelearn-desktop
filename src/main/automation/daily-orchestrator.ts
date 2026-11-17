@@ -115,8 +115,8 @@ export class DailyOrchestrator {
       // 跳过类日志不再出现“跳过”字样：已有结果的直接说结果，未到窗口的说稍后补跑
       if (status === 'skipped') {
         this.onProgress?.(
-          message.includes('视频窗口')
-            ? `${PHASE_LABELS[phase]}：稍后补跑（${message}）`
+          message.startsWith('平台提示')
+            ? `${PHASE_LABELS[phase]}：稍后自动补跑（${message}）`
             : `${PHASE_LABELS[phase]}：${message || '本次未执行'}`
         )
       } else {
@@ -142,7 +142,7 @@ export class DailyOrchestrator {
     if (this.phaseDone(state, 'video') || isTaskComplete(board, 'Course')) {
       record('video', 'skipped', '今日已完成', true)
     } else if (!isVideoWindowOpen(this.now())) {
-      record('video', 'skipped', '当前不在 21:00–08:00 视频窗口', false)
+      record('video', 'skipped', '平台提示：因系统带宽不足，视频学习不在 6 点至 21 点开放', false)
     } else {
       this.options.onStep?.('video', 'active', '正在上报视频学习')
       const outcome = await this.client.studyVideo()

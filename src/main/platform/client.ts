@@ -73,10 +73,10 @@ export interface TaskBoardSnapshot {
   todayPoints: number | null
 }
 
-/** 视频学习开放时间：21:00–08:00。 */
+/** 视频学习开放时间：21:00–06:00（平台提示：因系统带宽不足，6 点至 21 点不开放）。 */
 export function isVideoWindowOpen(date = new Date()): boolean {
   const hour = date.getHours()
-  return hour >= 21 || hour < 8
+  return hour >= 21 || hour < 6
 }
 
 function formatDate(date: Date): string {
@@ -303,7 +303,7 @@ export class PlatformClient {
       return {
         task: '视频学习',
         status: 'skipped',
-        message: '当前不在 21:00–08:00 视频窗口'
+        message: '平台提示：因系统带宽不足，视频学习不在 6 点至 21 点开放'
       }
     }
 
