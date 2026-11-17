@@ -111,11 +111,20 @@ export class DailyOrchestrator {
       state.updatedAt = Date.now()
       this.options.store.save(state)
       phases.push({ phase, status, message })
-      this.onProgress?.(
-        message
-          ? `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}（${message}）`
-          : `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}`
-      )
+
+      // 已完成的阶段不再打“跳过”这类噪音日志，只更新状态条
+      const silent =
+        status === 'skipped' &&
+        (message === '今日已完成' || message === '任务已完成' || message === '今日已经完成')
+      if (!silent) {
+        const text =
+          status === 'skipped' && message.includes('视频窗口')
+            ? `${PHASE_LABELS[phase]}：稍后补跑（${message}）`
+            : message
+              ? `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}（${message}）`
+              : `${PHASE_LABELS[phase]}：${STATUS_LABELS[status]}`
+        this.onProgress?.(text)
+      }
       this.options.onStep?.(phase, status === 'completed' ? 'done' : status, message)
     }
 
@@ -132,7 +141,7 @@ export class DailyOrchestrator {
     if (this.phaseDone(state, 'video') || isTaskComplete(board, 'Course')) {
       record('video', 'skipped', '今日已完成', true)
     } else if (!isVideoWindowOpen(this.now())) {
-      record('video', 'skipped', '当前不在 21:00–08:00 视频窗口，稍后补跑', false)
+      record('video', 'skipped', '当前不在 21:00–08:00 视频窗口', false)
     } else {
       this.options.onStep?.('video', 'active', '正在上报视频学习')
       const outcome = await this.client.studyVideo()
