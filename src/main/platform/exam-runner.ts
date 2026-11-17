@@ -16,6 +16,7 @@ import type { ExamRuntimeDto } from '../../shared/ipc'
 import { ensureExamBank } from './bank-switch'
 import type { PaperMetaStore } from './paper-meta-store'
 import { buildExamAnswer } from './exam-parsers'
+import { formatDuration } from './format'
 import {
   todayKey,
   type ExamSessionStore,
@@ -325,8 +326,11 @@ export class ExamRunner {
       }
 
       this.onProgress?.(
-        `【考试】第 ${round} 轮计划：${plan.sessions.length} 场（模拟 ${plan.sessions.filter((s) => s.type === 1).length} / 手机 ${plan.sessions.filter((s) => s.type === 2).length}），每场挂机 ${this.options.holdOverrideSeconds ?? plan.holdSeconds} 秒` +
-          (studySeconds === null ? '，未读到今日学习时长' : `，今日已学 ${studySeconds} 秒`)
+        `【考试】第 ${round} 轮：${plan.sessions.length} 场（模拟 ${plan.sessions.filter((s) => s.type === 1).length} / 手机 ${plan.sessions.filter((s) => s.type === 2).length}），` +
+          `单场挂机 ${formatDuration(this.options.holdOverrideSeconds ?? plan.holdSeconds)}` +
+          (studySeconds === null
+            ? '；未读到今日学习时长'
+            : `；今日已学 ${formatDuration(studySeconds)}`)
       )
       const result = await this.startRound(round, plan, before, studySeconds)
       rounds.push(result)
@@ -439,13 +443,14 @@ export class ExamRunner {
 
     if (studySecondsAfter !== null && active.studyBeforeSeconds != null) {
       this.onProgress?.(
-        `【考试】第 ${active.round} 轮学习时长：${active.studyBeforeSeconds} → ${studySecondsAfter} 秒（+${studySecondsAfter - active.studyBeforeSeconds}）`
+        `【考试】第 ${active.round} 轮学习时长：${formatDuration(active.studyBeforeSeconds ?? 0)} → ${formatDuration(studySecondsAfter)}` +
+          `（+${formatDuration(studySecondsAfter - (active.studyBeforeSeconds ?? 0))}）`
       )
     }
 
     if (missedQuestions > 0) {
       this.onProgress?.(
-        `【考试】平台少记 ${missedQuestions} 题（期望 ${expectedQuestions}，实际 ${questionsAfter - questionsBefore}），下一轮补场次`
+        `【考试】题数少记 ${missedQuestions} 题（期望 ${expectedQuestions}、实际 ${questionsAfter - questionsBefore}），下一轮补场次`
       )
     }
 
@@ -699,7 +704,7 @@ export class ExamRunner {
         session.verifiedAt = Date.now()
         session.voidReason = `执行异常：${error instanceof Error ? error.message : String(error)}`
         session.message = session.voidReason
-        this.onProgress?.(`【考试】${session.label} 处理异常，已隔离：${session.message}`)
+        this.onProgress?.(`【考试】${session.label}：处理异常，已隔离（${session.message}）`)
         this.activeSession = null
         this.nextSubmitAt = null
         this.saveState()
@@ -736,7 +741,7 @@ export class ExamRunner {
       this.nextSubmitAt = null
 
       this.onProgress?.(
-        `【考试】交卷 ${session.label}（已挂机 ${holdSeconds} 秒，题数 ${session.questionCount}）`
+        `【考试】交卷 ${session.label}：挂机 ${formatDuration(holdSeconds)}，${session.questionCount} 题`
       )
       const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
       active.lastSubmitAt = Date.now()
@@ -764,7 +769,7 @@ export class ExamRunner {
 
       // 交卷返回值不可信：回读考试记录确认已落库（EndTime 已写入），否则重交一次
       if (submit.success && !(await this.confirmSubmitted(session))) {
-        this.onProgress?.(`【考试】${session.label} 交卷未确认落库，重交一次`)
+        this.onProgress?.(`【考试】交卷 ${session.label}：未确认落库，重交一次`)
         try {
           const again = await this.client.submitAnswers(session.answer, session.ksmxid)
           active.lastSubmitAt = Date.now()
@@ -780,7 +785,7 @@ export class ExamRunner {
           session.verifiedAt = Date.now()
           session.voidReason = '交卷未落库（考试记录无结束时间），无法补结算'
           session.message = session.voidReason
-          this.onProgress?.(`【考试】${session.label} ${session.voidReason}`)
+          this.onProgress?.(`【考试】${session.label}：${session.voidReason}`)
           this.activeSession = null
           this.nextSubmitAt = null
           this.saveState()
@@ -799,7 +804,7 @@ export class ExamRunner {
       session.settlement = result
       if (!result) {
         session.stage = 'submitted'
-        this.onProgress?.(`【考试】${session.label} 结算暂未成功，保留待重试`)
+        this.onProgress?.(`【考试】结算 ${session.label}：暂未成功，保留待重试`)
         this.activeSession = null
         this.nextSubmitAt = null
         this.saveState()
@@ -809,7 +814,7 @@ export class ExamRunner {
       session.stage = 'settled'
       session.settledAt = session.settledAt ?? Date.now()
       this.onProgress?.(
-        `【考试】${session.label} 结算完成：${result.score} 分，${result.passed ? '合格' : '不合格'}`
+        `【考试】结算 ${session.label}：${result.score} 分（${result.passed ? '合格' : '不合格'}）`
       )
       this.saveState()
       this.emitRuntime()
@@ -825,7 +830,7 @@ export class ExamRunner {
       if (!settledOk()) {
         session.repaired += 1
         this.onProgress?.(
-          `【考试】${session.label} 未出分也未到账（Mark=0/流水0/已封顶=${outcome.saturated}），第 ${session.repaired} 次重结算`
+          `【考试】结算 ${session.label}：未出分也未到账（Mark 0、流水 0、已封顶=${outcome.saturated}），第 ${session.repaired} 次重结算`
         )
         const retry = await this.settleWithRetry(session)
         if (retry) {
@@ -852,14 +857,20 @@ export class ExamRunner {
           : null
       const ok = isSessionSettledOk({ ...outcome, purpose })
       session.message = ok
-        ? `已结算：Mark=${outcome.mark}，积分 ${outcome.points}${outcome.saturated ? '（任务已封顶）' : ''}`
-        : `结算未到账：Mark=${outcome.mark}，积分 0（已重结算 ${session.repaired} 次）`
+        ? purpose === 'filler'
+          ? '补位场完成（只补题数/时长，不计积分）'
+          : outcome.points > 0
+            ? `已到账 ${outcome.points} 分（Mark ${outcome.mark}）`
+            : outcome.saturated
+              ? `任务已封顶（Mark ${outcome.mark}）`
+              : `已出分 Mark ${outcome.mark}，积分未到账`
+        : `未到账（Mark ${outcome.mark}、任务未封顶），已重结算 ${session.repaired} 次`
       session.stage = 'verified'
       session.verifiedAt = Date.now()
       active.reviewFinishedAt = session.verifiedAt
       this.activeSession = null
       this.nextSubmitAt = null
-      this.onProgress?.(`【考试】${session.label} 复核：${session.message}`)
+      this.onProgress?.(`【考试】复核 ${session.label}：${session.message}`)
       this.options.onTelemetry?.({
         kind: 'session_verified',
         label: session.label,
@@ -910,11 +921,11 @@ export class ExamRunner {
       }
       if (session.stage === 'opened') {
         session.voidReason = '开考后未交卷，无法补结算（只保留已产生的时长）'
-        this.onProgress?.(`【考试】${session.label} 未交卷，已作废`)
+        this.onProgress?.(`【考试】${session.label}：未交卷，已作废`)
         continue
       }
 
-      this.onProgress?.(`【考试】恢复：重试结算 ${session.label}（${session.ksmxid.slice(0, 8)}）`)
+      this.onProgress?.(`【考试】恢复 ${session.label}（${session.ksmxid.slice(0, 8)}）：重结算`)
       const result = await this.settleWithRetry(session)
       if (result) {
         const outcome = await this.readSessionOutcome(session)
@@ -923,7 +934,7 @@ export class ExamRunner {
         session.message = `恢复结算：Mark=${outcome.mark}，积分 ${outcome.points}`
         session.stage = 'verified'
         session.verifiedAt = Date.now()
-        this.onProgress?.(`【考试】恢复成功 ${session.label}：${session.message}`)
+        this.onProgress?.(`【考试】恢复 ${session.label}：${session.message}`)
       } else {
         remain.push(session)
       }
@@ -952,7 +963,7 @@ export class ExamRunner {
 
     for (let attempt = 0; attempt < delays.length; attempt += 1) {
       if (Date.now() > deadline) {
-        this.onProgress?.(`【考试】${session.label} 已过当日结算截止（23:45），停止重试`)
+        this.onProgress?.(`【考试】结算 ${session.label}：已过当日截止（23:45），停止重试`)
         break
       }
       const wait = delays[attempt]
@@ -999,13 +1010,13 @@ export class ExamRunner {
           error: error instanceof Error ? error.message : String(error)
         })
         this.onProgress?.(
-          `【考试】${session.label} 结算失败（第 ${session.settleAttempts ?? 0} 次）：${error instanceof Error ? error.message : String(error)}`
+          `【考试】结算 ${session.label} 失败（第 ${session.settleAttempts ?? 0} 次）：${error instanceof Error ? error.message : String(error)}`
         )
       }
     }
 
     if (lastError) {
-      this.onProgress?.(`【考试】${session.label} 结算暂未成功，保留待重试`)
+      this.onProgress?.(`【考试】结算 ${session.label}：暂未成功，保留待重试`)
     }
     return null
   }
