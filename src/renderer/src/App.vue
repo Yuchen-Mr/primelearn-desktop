@@ -457,6 +457,24 @@ const detailView = computed<DetailView | null>(() => {
     status: statusOf(account)
   }
 
+  // 账号级派生信息：无论有无运行态都应显示（此前运行态分支把它们置空，导致「最后运行」后面空白）
+  const derived = {
+    lastLoginText: account.lastLoginAt
+      ? new Date(account.lastLoginAt).toLocaleString('zh-CN', { hour12: false })
+      : '未校验',
+    lastResult: account.lastResult || '—',
+    lastResultText: account.lastResult
+      ? `${account.lastResult}${
+          account.lastLoginAt
+            ? `（${new Date(account.lastLoginAt).toLocaleDateString('zh-CN')}）`
+            : ''
+        }`
+      : '—',
+    licenseText: describeAccountLicense(account),
+    userId: account.userId || '—',
+    progressTime: progressTimeOf(account.id)
+  }
+
   if (runtime) {
     return {
       ...base,
@@ -481,12 +499,7 @@ const detailView = computed<DetailView | null>(() => {
         title: step.message
       })),
       runtimeMessage: runtime.message,
-      lastLoginText: '',
-      lastResult: '',
-      lastResultText: '—',
-      licenseText: '—',
-      userId: '',
-      progressTime: ''
+      ...derived
     }
   }
 
@@ -507,20 +520,7 @@ const detailView = computed<DetailView | null>(() => {
     reconciliationWarn: false,
     steps: [],
     runtimeMessage: '',
-    lastLoginText: account.lastLoginAt
-      ? new Date(account.lastLoginAt).toLocaleString('zh-CN', { hour12: false })
-      : '未校验',
-    lastResult: account.lastResult || '—',
-    licenseText: describeAccountLicense(account),
-    lastResultText: account.lastResult
-      ? `${account.lastResult}${
-          account.lastLoginAt
-            ? `（${new Date(account.lastLoginAt).toLocaleDateString('zh-CN')}）`
-            : ''
-        }`
-      : '—',
-    userId: account.userId || '—',
-    progressTime: progressTimeOf(account.id)
+    ...derived
   }
 })
 
