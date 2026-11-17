@@ -603,6 +603,7 @@ function createDailyScheduler(
                       try {
                         const latest = await client.refreshFirstIndex()
                         const latestBoard = await client.getTaskBoard()
+                        runtime.applyBoard(account.id, latestBoard)
                         progressStore.save(
                           createProgressSnapshot(
                             accountKey,
@@ -635,6 +636,7 @@ function createDailyScheduler(
                 (message) => send(message, label)
               )
               const result = await orchestrator.run()
+              runtime.applyBoard(account.id, result.board)
               if (result.complete) {
                 anyCompleted = true
               }
