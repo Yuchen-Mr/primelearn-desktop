@@ -5,7 +5,7 @@ const RSA_MODULUS =
 const RSA_EXPONENT = 'AQAB'
 const RSA_MODULUS_BYTES = Buffer.from(RSA_MODULUS, 'base64')
 if (RSA_MODULUS_BYTES.length !== 256) {
-  throw new Error(`RSA 公钥 Modulus 应为 256 字节，实际 ${RSA_MODULUS_BYTES.length} 字节`)
+  throw new Error(`RSA 公钥长度应为 256 字节，实际 ${RSA_MODULUS_BYTES.length} 字节`)
 }
 
 function toBase64Url(value: Buffer | string): string {

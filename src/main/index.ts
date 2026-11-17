@@ -17,6 +17,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import iconTray from '../../resources/icon.png?asset'
 import { DailyOrchestrator } from './automation/daily-orchestrator'
+import { formatError } from './platform/format'
 import { DailyRunStore } from './automation/daily-run-store'
 import { DailyScheduler } from './automation/daily-scheduler'
 import { RuntimeRegistry } from './automation/runtime-registry'
@@ -545,7 +546,7 @@ function createDailyScheduler(
           prepared.push({ account, label, client, accountKey, progressStore, signDays })
         } catch (error) {
           accounts.markResult(account.id, '失败')
-          const detail = error instanceof Error ? error.message : String(error)
+          const detail = formatError(error)
           runtime.fail(account.id, detail)
           send(`执行失败：${detail}`, label)
           showAppNotification('PrimeLearn', `${label} 执行失败：${detail}`)
@@ -669,7 +670,7 @@ function createDailyScheduler(
               }
             } catch (error) {
               accounts.markResult(account.id, '失败')
-              const detail = error instanceof Error ? error.message : String(error)
+              const detail = formatError(error)
               runtime.fail(account.id, detail)
               send(`执行失败：${detail}`, label)
               // 账号失败时通知，不打断其余账号运行

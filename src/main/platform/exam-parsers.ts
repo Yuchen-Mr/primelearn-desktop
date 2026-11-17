@@ -33,7 +33,7 @@ export function parseCreatedKsmxid(text: string): string {
 
   const data = root.data
   if (typeof data !== 'string' || !data.trim()) {
-    throw new Error('创建考试响应缺少 ksmxid')
+    throw new Error('创建考试响应缺少考试编号（ksmxid）')
   }
 
   return data.trim()
@@ -49,7 +49,7 @@ export function extractVDataJson(html: string): string {
   const searchFrom = assignment ? assignment.index + assignment[0].length : html.indexOf('vData')
   const start = html.indexOf('{', searchFrom)
   if (start < 0) {
-    throw new Error('考试页缺少 vData')
+    throw new Error('考试页缺少数据段（vData）')
   }
 
   let depth = 0
@@ -81,7 +81,7 @@ export function extractVDataJson(html: string): string {
     }
   }
 
-  throw new Error('考试页 vData 花括号不配平')
+  throw new Error('考试页数据段（vData）花括号不配平')
 }
 
 /** 解析考试页 vData；缺少题目数组视为无效考试页。 */
@@ -91,7 +91,7 @@ export function parseExamPage(html: string): ExamPageInfo {
   try {
     record = JSON.parse(json) as JsonRecord
   } catch {
-    throw new Error('考试页 vData 不是有效 JSON')
+    throw new Error('考试页数据段（vData）不是有效 JSON')
   }
 
   const allQuestionArray = readString(record, ['AllQuestionArray', 'allQuestionArray'])
@@ -165,7 +165,7 @@ export function parseExamSubmit(text: string): OperationResult {
 
   const successMatch = text.match(/(?<!["A-Za-z0-9_$])(?:"success"|success)\s*:\s*(true|false)/i)
   if (!successMatch) {
-    throw new Error('提交答案响应缺少 success 字段')
+    throw new Error('提交答案响应缺少成功标志')
   }
 
   const messageMatch = text.match(

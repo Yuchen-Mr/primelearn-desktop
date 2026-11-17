@@ -25,7 +25,7 @@ test('parsePapers 解析可考试卷', () => {
 test('parseCreatedKsmxid 成功与失败', () => {
   assert.equal(parseCreatedKsmxid('{"success":true,"data":" abc123 "}'), 'abc123')
   assert.throws(() => parseCreatedKsmxid('{"success":false,"message":"参数错误！"}'), /参数错误/)
-  assert.throws(() => parseCreatedKsmxid('{"success":true,"data":""}'), /缺少 ksmxid/)
+  assert.throws(() => parseCreatedKsmxid('{"success":true,"data":""}'), /缺少考试编号/)
 })
 
 test('extractVDataJson 提取花括号对象（含字符串内花括号）', () => {
@@ -101,7 +101,7 @@ test('parseExamSubmit 兼容非标准 JSON（键未加引号）', () => {
 })
 
 test('parseExamSubmit 缺少 success 抛错', () => {
-  assert.throws(() => parseExamSubmit('{"foo":1}'), /缺少 success/)
+  assert.throws(() => parseExamSubmit('{"foo":1}'), /缺少成功标志/)
 })
 
 test('parseSettlement 识别合格 / 不合格 / error', () => {

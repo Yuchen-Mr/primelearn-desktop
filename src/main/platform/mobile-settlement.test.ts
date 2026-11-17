@@ -41,7 +41,10 @@ test('createMobileSettlementPayload 生成的参数可被私钥解回 ksmxid', (
 
 test('createMobileSettlementPayload ksmxid 为空时抛错', () => {
   const pair = generateKeyPairSync('rsa', { modulusLength: 2048 })
-  assert.throws(() => createMobileSettlementPayload('', toRsaXml(pair.publicKey)), /ksmxid 为空/)
+  assert.throws(
+    () => createMobileSettlementPayload('', toRsaXml(pair.publicKey)),
+    /编号（ksmxid）为空/
+  )
 })
 
 test('createMobileSettlementPayload 缺少 RSA 公钥时抛错', () => {

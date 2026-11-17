@@ -16,7 +16,7 @@ import type { ExamRuntimeDto } from '../../shared/ipc'
 import { ensureExamBank } from './bank-switch'
 import type { PaperMetaStore } from './paper-meta-store'
 import { buildExamAnswer } from './exam-parsers'
-import { formatDuration } from './format'
+import { formatDuration, formatError } from './format'
 import {
   todayKey,
   type ExamSessionStore,
@@ -694,9 +694,7 @@ export class ExamRunner {
         })
       } catch (error) {
         lastActionAt = Date.now()
-        this.onProgress?.(
-          `【考试】${item.label} 开考失败：${error instanceof Error ? error.message : String(error)}`
-        )
+        this.onProgress?.(`【考试】${item.label} 开考失败：${formatError(error)}`)
         this.options.onTelemetry?.({
           kind: 'exam_open_failed',
           label: item.label,
@@ -718,7 +716,7 @@ export class ExamRunner {
         // 单场异常只影响该场，不终止整轮/整账号
         session.stage = 'verified'
         session.verifiedAt = Date.now()
-        session.voidReason = `执行异常：${error instanceof Error ? error.message : String(error)}`
+        session.voidReason = `执行异常：${formatError(error)}`
         session.message = session.voidReason
         this.onProgress?.(`【考试】${session.label}：处理异常，已隔离（${session.message}）`)
         this.activeSession = null
@@ -792,9 +790,7 @@ export class ExamRunner {
           session.submitAt = active.lastSubmitAt
           session.submitSuccess = again.success
         } catch (error) {
-          this.onProgress?.(
-            `【考试】${session.label} 重交失败：${error instanceof Error ? error.message : String(error)}`
-          )
+          this.onProgress?.(`【考试】${session.label} 重交失败：${formatError(error)}`)
         }
         if (!(await this.confirmSubmitted(session))) {
           session.stage = 'verified'
@@ -846,7 +842,7 @@ export class ExamRunner {
       if (!settledOk()) {
         session.repaired += 1
         this.onProgress?.(
-          `【考试】结算 ${session.label}：未出分也未到账（成绩 0、流水 0、已封顶=${outcome.saturated}），第 ${session.repaired} 次重结算`
+          `【考试】结算 ${session.label}：未出分也未到账（成绩 0、流水 0、已封顶=${outcome.saturated ? '是' : '否'}），第 ${session.repaired} 次重结算`
         )
         const retry = await this.settleWithRetry(session)
         if (retry) {
@@ -1026,7 +1022,7 @@ export class ExamRunner {
           error: error instanceof Error ? error.message : String(error)
         })
         this.onProgress?.(
-          `【考试】结算 ${session.label} 失败（第 ${session.settleAttempts ?? 0} 次）：${error instanceof Error ? error.message : String(error)}`
+          `【考试】结算 ${session.label} 失败（第 ${session.settleAttempts ?? 0} 次）：${formatError(error)}`
         )
       }
     }

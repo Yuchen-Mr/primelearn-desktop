@@ -65,7 +65,7 @@ export function parseFirstIndex(text: string): FirstIndexInfo {
   }
 
   if (parts.length < 15) {
-    throw new Error(`首页数据不足 15 段（实际 ${parts.length} 段），pid 可能无效`)
+    throw new Error(`首页数据不足 15 段（实际 ${parts.length} 段），账号标识可能无效`)
   }
 
   const todayPoints = Number.parseInt(parts[14] ?? '', 10)
@@ -107,7 +107,7 @@ export function readDataArray(text: string, name: string): JsonRecord[] {
 
   const data = root.data
   if (!Array.isArray(data)) {
-    throw new Error(`${name}响应缺少 data 数组`)
+    throw new Error(`${name}响应缺少数据列表`)
   }
 
   return data as JsonRecord[]
@@ -225,7 +225,7 @@ export function parseSignInInfo(text: string): SignInInfo {
 
   const data = root.data
   if (typeof data !== 'string') {
-    throw new Error('签到信息响应缺少 data')
+    throw new Error('签到信息响应缺少数据')
   }
 
   const parts = data.split('|')

@@ -31,7 +31,7 @@ export function createMobileSettlementPayload(
   rsaPublicKeyXml: string
 ): { mxid2: string; mxid3: string } {
   if (!ksmxid) {
-    throw new Error('手机考试 ksmxid 为空')
+    throw new Error('手机考试编号（ksmxid）为空')
   }
 
   const key = randomBytes(16)
