@@ -1,4 +1,8 @@
-﻿import { shouldSkipVideoByWindow, type PlatformClient } from '../platform/client'
+﻿import {
+  shouldSkipVideoByWindow,
+  VIDEO_WINDOW_SKIP_MESSAGE,
+  type PlatformClient
+} from '../platform/client'
 import { answeredQuestionCount, isExamComplete, isTaskComplete } from '../platform/exam-planner'
 import { ExamRunner, type ExamRunnerOptions } from '../platform/exam-runner'
 import { todayKey, type ExamSessionStore } from '../platform/exam-session-store'
@@ -114,11 +118,7 @@ export class DailyOrchestrator {
 
       // 跳过类日志不再出现“跳过”字样：已有结果的直接说结果，未到窗口的说稍后补跑
       if (status === 'skipped') {
-        this.onProgress?.(
-          message.startsWith('平台提示')
-            ? `${PHASE_LABELS[phase]}：稍后自动补跑（${message}）`
-            : `${PHASE_LABELS[phase]}：${message || '本次未执行'}`
-        )
+        this.onProgress?.(`${PHASE_LABELS[phase]}：${message || '本次未执行'}`)
       } else {
         this.onProgress?.(
           message
@@ -142,12 +142,7 @@ export class DailyOrchestrator {
     if (this.phaseDone(state, 'video') || isTaskComplete(board, 'Course')) {
       record('video', 'skipped', '今日已完成', true)
     } else if (shouldSkipVideoByWindow(this.now())) {
-      record(
-        'video',
-        'skipped',
-        '因系统带宽不足，视频学习不在 6 点至 21 点开放，以免影响正常考试及练习',
-        false
-      )
+      record('video', 'skipped', VIDEO_WINDOW_SKIP_MESSAGE, false)
     } else {
       this.options.onStep?.('video', 'active', '正在上报视频学习')
       const outcome = await this.client.studyVideo()

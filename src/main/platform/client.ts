@@ -87,6 +87,10 @@ export function isVideoWindowEnforced(): boolean {
   return process.env.PRIMELEARN_VIDEO_WINDOW_STRICT === '1'
 }
 
+/** 视频被平台时段规则挡住时的统一文案（不含任务名前缀）。 */
+export const VIDEO_WINDOW_SKIP_MESSAGE =
+  '本次未执行因平台规则限制（因系统带宽不足，6 点至 21 点不开放），将在开放时段自动补做'
+
 /** 当前是否应跳过视频：仅当开启严格模式且不在建议时段。 */
 export function shouldSkipVideoByWindow(date = new Date()): boolean {
   return isVideoWindowEnforced() && !isVideoWindowOpen(date)
@@ -316,7 +320,7 @@ export class PlatformClient {
       return {
         task: '视频学习',
         status: 'skipped',
-        message: '平台提示：因系统带宽不足，视频学习不在 6 点至 21 点开放'
+        message: VIDEO_WINDOW_SKIP_MESSAGE
       }
     }
 
