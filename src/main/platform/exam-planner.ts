@@ -29,7 +29,6 @@ export interface ExamRunConfig {
   submitGapSeconds: number
   reviewGapSeconds: number
   maxRounds: number
-  maxRepairAttempts: number
   mockPointsPerSession: number
   mobilePointsPerSession: number
   /** 平台规则：手机练习每 50 题得 1 分。 */
@@ -54,7 +53,6 @@ export const DEFAULT_EXAM_RUN_CONFIG: ExamRunConfig = {
   submitGapSeconds: 120,
   reviewGapSeconds: 120,
   maxRounds: 6,
-  maxRepairAttempts: 5,
   mockPointsPerSession: 4,
   mobilePointsPerSession: 8,
   exercisesQuestionsPerPoint: 50,

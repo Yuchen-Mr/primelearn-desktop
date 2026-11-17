@@ -586,7 +586,6 @@ function createDailyScheduler(
                     submitGapSeconds: examSettings.submitGapMinutes * 60,
                     reviewGapSeconds: examSettings.reviewGapMinutes * 60,
                     maxRounds: examSettings.maxRounds,
-                    maxRepairAttempts: examSettings.maxRepairAttempts,
                     requiredStudySeconds: examSettings.requiredStudyMinutes * 60,
                     stopWhenNoProgress: examSettings.stopWhenNoProgress,
                     bankId: examSettings.bankId,

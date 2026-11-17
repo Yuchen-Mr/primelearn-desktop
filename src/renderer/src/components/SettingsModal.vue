@@ -22,11 +22,10 @@ const emit = defineEmits<{
 
 const settingsForm = reactive<ExamSettingsDto>({
   baseUrl: 'http://61.150.84.25:100',
-  createGapMinutes: 2,
-  submitGapMinutes: 2,
-  reviewGapMinutes: 2,
+  createGapMinutes: 0.5,
+  submitGapMinutes: 0.5,
+  reviewGapMinutes: 1,
   maxRounds: 6,
-  maxRepairAttempts: 5,
   requiredStudyMinutes: 120,
   stopWhenNoProgress: true,
   bankId: '',
@@ -86,7 +85,7 @@ function requestClose(): void {
 /** 是否存在启用账号；没有则题库/阅读预设不可配置。 */
 const hasEnabledAccount = ref(false)
 
-const gapOptions = [1, 2, 3, 4, 5, 10, 15, 20, 30]
+const gapOptions = [0.5, 1, 2, 3, 5, 10, 15, 30]
 
 const studyTargetText = computed(() => {
   const hours = settingsForm.requiredStudyMinutes / 60
@@ -914,7 +913,7 @@ async function saveSettings(): Promise<void> {
                   <label>创建间隔</label>
                   <select v-model.number="settingsForm.createGapMinutes" class="input">
                     <option v-for="minute in gapOptions" :key="minute" :value="minute">
-                      {{ minute }} 分钟
+                      {{ minute < 1 ? `${Math.round(minute * 60)} 秒` : `${minute} 分钟` }}
                     </option>
                   </select>
                   <div class="hintline">不一次性创建，逐场开考</div>
@@ -923,7 +922,7 @@ async function saveSettings(): Promise<void> {
                   <label>提交间隔</label>
                   <select v-model.number="settingsForm.submitGapMinutes" class="input">
                     <option v-for="minute in gapOptions" :key="minute" :value="minute">
-                      {{ minute }} 分钟
+                      {{ minute < 1 ? `${Math.round(minute * 60)} 秒` : `${minute} 分钟` }}
                     </option>
                   </select>
                   <div class="hintline">逐场交卷，避免批量结算丢分</div>
@@ -932,7 +931,7 @@ async function saveSettings(): Promise<void> {
                   <label>结算后复核</label>
                   <select v-model.number="settingsForm.reviewGapMinutes" class="input">
                     <option v-for="minute in gapOptions" :key="minute" :value="minute">
-                      {{ minute }} 分钟
+                      {{ minute < 1 ? `${Math.round(minute * 60)} 秒` : `${minute} 分钟` }}
                     </option>
                   </select>
                   <div class="hintline">核对流水到账再开下一场</div>
@@ -950,17 +949,6 @@ async function saveSettings(): Promise<void> {
                     max="12"
                   />
                   <div class="hintline">连续两轮无增长即停</div>
-                </div>
-                <div class="field">
-                  <label>未到账补交上限</label>
-                  <input
-                    v-model.number="settingsForm.maxRepairAttempts"
-                    class="input"
-                    type="number"
-                    min="0"
-                    max="5"
-                  />
-                  <div class="hintline">补交后查明细，到账即停；此项只是防失控上限</div>
                 </div>
               </div>
 

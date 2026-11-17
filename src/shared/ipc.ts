@@ -139,7 +139,6 @@ export interface ExamSettingsDto {
   submitGapMinutes: number
   reviewGapMinutes: number
   maxRounds: number
-  maxRepairAttempts: number
   /** 目标练习时长（分钟），平台要求超过 2 小时。 */
   requiredStudyMinutes: number
   /** 连续两轮任务板无增长时是否自动停止。 */

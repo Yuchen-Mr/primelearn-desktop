@@ -8,11 +8,10 @@ export const DEFAULT_BASE_URL = 'http://61.150.84.25:100'
 /** 默认运行计划，与 ExamRunConfig 的默认值保持一致。 */
 export const DEFAULT_EXAM_SETTINGS: ExamSettingsDto = {
   baseUrl: DEFAULT_BASE_URL,
-  createGapMinutes: 2,
-  submitGapMinutes: 2,
-  reviewGapMinutes: 2,
+  createGapMinutes: 0.5,
+  submitGapMinutes: 0.5,
+  reviewGapMinutes: 1,
   maxRounds: 6,
-  maxRepairAttempts: 5,
   requiredStudyMinutes: 120,
   stopWhenNoProgress: true,
   bankId: '',
@@ -70,16 +69,25 @@ export function normalizeExamSettings(
       source.baseUrl === undefined
         ? DEFAULT_BASE_URL
         : normalizeBaseUrl(source.baseUrl) || DEFAULT_BASE_URL,
-    createGapMinutes: clamp(source.createGapMinutes, 1, 30, DEFAULT_EXAM_SETTINGS.createGapMinutes),
-    submitGapMinutes: clamp(source.submitGapMinutes, 1, 30, DEFAULT_EXAM_SETTINGS.submitGapMinutes),
-    reviewGapMinutes: clamp(source.reviewGapMinutes, 1, 30, DEFAULT_EXAM_SETTINGS.reviewGapMinutes),
-    maxRounds: clamp(source.maxRounds, 1, 12, DEFAULT_EXAM_SETTINGS.maxRounds),
-    maxRepairAttempts: clamp(
-      source.maxRepairAttempts,
-      0,
-      5,
-      DEFAULT_EXAM_SETTINGS.maxRepairAttempts
+    createGapMinutes: clamp(
+      source.createGapMinutes,
+      0.5,
+      30,
+      DEFAULT_EXAM_SETTINGS.createGapMinutes
     ),
+    submitGapMinutes: clamp(
+      source.submitGapMinutes,
+      0.5,
+      30,
+      DEFAULT_EXAM_SETTINGS.submitGapMinutes
+    ),
+    reviewGapMinutes: clamp(
+      source.reviewGapMinutes,
+      0.5,
+      30,
+      DEFAULT_EXAM_SETTINGS.reviewGapMinutes
+    ),
+    maxRounds: clamp(source.maxRounds, 1, 12, DEFAULT_EXAM_SETTINGS.maxRounds),
     requiredStudyMinutes: clamp(
       source.requiredStudyMinutes,
       30,
