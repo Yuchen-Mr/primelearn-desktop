@@ -694,6 +694,22 @@ export class PlatformClient {
     return parseAchievements(body)
   }
 
+  /**
+   * 平台是否存在同卷同类型的「未完成考试」（0=无，非 0=有）。
+   * 只读守卫，用于开考前提示；失败时调用方按 0 处理（fail-open）。
+   */
+  async existsNoFinish(paperId: string, type: 1 | 2): Promise<number> {
+    const userId = this.requireUserId()
+    const body = await this.http.postForm('/ExamManger/P_ExamDetail/ExistsNoFinish', {
+      PaperId: paperId,
+      pid: userId,
+      type: String(type)
+    })
+    const root = JSON.parse(body) as { data?: unknown }
+    const value = Number.parseInt(String(root.data ?? ''), 10)
+    return Number.isFinite(value) ? value : 0
+  }
+
   /** 考试心跳；网页版考试期间每 60 秒调用一次，返回「时间到 / 已收卷」等提示。 */
   async heartbeatExam(ksmxid: string, type: 1 | 2): Promise<string> {
     return this.http.postForm(type === 2 ? '/Home/ExamClockOne' : '/Home/ExamClockMobil', {

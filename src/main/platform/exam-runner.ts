@@ -597,6 +597,18 @@ export class ExamRunner {
         this.onProgress?.(
           `【考试】开考 ${item.label}（第 ${index + 1}/${active.plan.sessions.length} 场）`
         )
+        // 开考前只读守卫：平台若已有未完成考试，仅提示（本地台账才是主闸门）
+        try {
+          const unfinished = await this.client.existsNoFinish(paper.paperId, item.type)
+          if (unfinished > 0) {
+            this.onProgress?.(
+              `【考试】提示：平台存在 ${unfinished} 场未完成考试（${item.type === 1 ? '模拟' : '手机'}），本轮仍按计划开考`
+            )
+          }
+        } catch {
+          // 守卫失败不阻塞开考
+        }
+
         const ksmxid = await this.client.createExam(paper.paperId, item.type)
         const entered = await this.client.enterExam(ksmxid, item.style)
         if (!entered.success) {
@@ -685,7 +697,13 @@ export class ExamRunner {
     session: PersistedExamSession
   ): Promise<void> {
     const rawHoldSeconds = this.options.holdOverrideSeconds ?? active.plan.holdSeconds
-    const holdSeconds = capHoldByExamLength(rawHoldSeconds, session.examLengthMinutes ?? 0)
+    const plannedHold = capHoldByExamLength(rawHoldSeconds, session.examLengthMinutes ?? 0)
+    // 挂机抖动 0~60 秒：打散多场同时到期，避免结算洪峰
+    const jitterSeconds = plannedHold > 0 ? Math.floor(Math.random() * 61) : 0
+    const holdSeconds = capHoldByExamLength(
+      plannedHold + jitterSeconds,
+      session.examLengthMinutes ?? 0
+    )
 
     if (session.stage === 'opened') {
       const target = session.openedAt + Math.max(0, holdSeconds) * 1000
@@ -726,6 +744,33 @@ export class ExamRunner {
         this.onProgress?.(
           `${session.label} 交卷失败（${submit.message || '平台未返回原因'}），继续尝试结算`
         )
+      }
+
+      // 交卷返回值不可信：回读考试记录确认已落库（EndTime 已写入），否则重交一次
+      if (submit.success && !(await this.confirmSubmitted(session))) {
+        this.onProgress?.(`【考试】${session.label} 交卷未确认落库，重交一次`)
+        try {
+          const again = await this.client.submitAnswers(session.answer, session.ksmxid)
+          active.lastSubmitAt = Date.now()
+          session.submitAt = active.lastSubmitAt
+          session.submitSuccess = again.success
+        } catch (error) {
+          this.onProgress?.(
+            `【考试】${session.label} 重交失败：${error instanceof Error ? error.message : String(error)}`
+          )
+        }
+        if (!(await this.confirmSubmitted(session))) {
+          session.stage = 'verified'
+          session.verifiedAt = Date.now()
+          session.voidReason = '交卷未落库（考试记录无结束时间），无法补结算'
+          session.message = session.voidReason
+          this.onProgress?.(`【考试】${session.label} ${session.voidReason}`)
+          this.activeSession = null
+          this.nextSubmitAt = null
+          this.saveState()
+          this.emitRuntime()
+          return
+        }
       }
 
       session.stage = 'submitted'
@@ -803,6 +848,25 @@ export class ExamRunner {
       this.saveState()
       this.emitRuntime()
     }
+  }
+
+  /** 回读考试记录，确认交卷已落库（EndTime 已写入）。 */
+  private async confirmSubmitted(session: PersistedExamSession): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const list = await this.client.getAchievements(session.type === 2 ? '手机自测' : '手机模拟')
+        const hit = list.find((x) => x.examDetailId.toLowerCase() === session.ksmxid.toLowerCase())
+        if (hit && (hit.endTime ?? '').trim().length > 0) {
+          return true
+        }
+      } catch {
+        // 读取失败按未确认处理，继续重试
+      }
+      if (attempt === 0) {
+        await delay(2_000)
+      }
+    }
+    return false
   }
 
   /** 恢复上一轮遗留的未结算场次：只重结算，不重开考、不重交答案。 */

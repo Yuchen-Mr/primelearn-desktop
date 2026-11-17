@@ -6,6 +6,7 @@ import {
   Menu,
   Notification,
   Tray,
+  nativeImage,
   net,
   safeStorage,
   screen
@@ -66,6 +67,8 @@ import { SettingsStore } from './storage/settings-store'
 let scheduler: DailyScheduler | null = null
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
+/** 关闭到托盘的一次性提示标记（每次启动提示一次）。 */
+let trayHintShown = false
 
 /** 每日整轮截止时间：默认 05:30；已过则按「现在 + 90 分钟」计算（手动运行）。 */
 
@@ -179,6 +182,7 @@ function createWindow(): BrowserWindow {
     if (!isQuitting()) {
       event.preventDefault()
       win.hide()
+      showTrayHintOnce()
     }
   })
 
@@ -199,6 +203,26 @@ function createWindow(): BrowserWindow {
 }
 
 /** 创建托盘：左键显示窗口，右键菜单含 开始/停止 与退出。 */
+/** 关闭到托盘时提示一次：程序仍在后台运行。 */
+function showTrayHintOnce(): void {
+  if (trayHintShown || !tray) {
+    return
+  }
+  trayHintShown = true
+  try {
+    const running = scheduler?.status().paused === false
+    tray.displayBalloon({
+      icon: nativeImage.createFromPath(iconTray),
+      title: running ? 'PrimeLearn 仍在后台运行' : '已最小化到托盘',
+      content: running
+        ? '任务会继续执行。点击托盘图标恢复窗口，右键可退出。'
+        : '当前未开始运行。点击托盘图标打开窗口，点「开始运行」后才会自动执行。'
+    })
+  } catch {
+    // 气泡通知失败不影响运行
+  }
+}
+
 function createTray(): void {
   tray = new Tray(iconTray)
   tray.setToolTip('PrimeLearn')
