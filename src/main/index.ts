@@ -642,14 +642,11 @@ function createDailyScheduler(
               runtime.finish(
                 account.id,
                 result.complete ? 'completed' : 'idle',
-                result.complete ? '今日 7 项任务全部完成' : '今日任务未全部完成'
+                result.complete ? '7 项任务全部完成' : '今日任务未全部完成'
               )
-              send(
-                result.complete
-                  ? '今日完成：7 项任务全部达成'
-                  : `今日未完成：${describeBoardGaps(result.board)}`,
-                label
-              )
+              if (!result.complete) {
+                send(`【今日】未完成：${describeBoardGaps(result.board)}`, label)
+              }
 
               // 跑完补一次今日积分，界面上看到的是结算后的值。
               try {

@@ -12,7 +12,7 @@ const DEFAULT_STEPS: Array<{ key: string; label: string }> = [
   { key: 'bank', label: '对齐题库' },
   { key: 'video', label: '视频学习' },
   { key: 'knowledge', label: '知识学习' },
-  { key: 'exams', label: '考试挂机' },
+  { key: 'exams', label: '考试与练习' },
   { key: 'checkin', label: '签到' }
 ]
 

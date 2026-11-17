@@ -49,7 +49,7 @@ export interface DailyRunResult {
 const PHASE_LABELS: Record<DailyPhaseName, string> = {
   video: '视频学习',
   knowledge: '知识学习',
-  exams: '考试',
+  exams: '考试与练习',
   checkin: '签到'
 }
 
@@ -130,7 +130,7 @@ export class DailyOrchestrator {
     }
 
     if (this.phaseDone(state, 'video') || isTaskComplete(board, 'Course')) {
-      record('video', 'skipped', '今日视频学习已完成', true)
+      record('video', 'skipped', '今日已完成', true)
     } else if (!isVideoWindowOpen(this.now())) {
       record('video', 'skipped', '当前不在 21:00–08:00 视频窗口，稍后补跑', false)
     } else {
@@ -147,7 +147,7 @@ export class DailyOrchestrator {
     }
 
     if (this.phaseDone(state, 'knowledge') || isTaskComplete(board, 'StudyKnowledge')) {
-      record('knowledge', 'skipped', '今日知识学习已完成', true)
+      record('knowledge', 'skipped', '今日已完成', true)
     } else {
       this.options.onStep?.('knowledge', 'active', '正在阅读知识文章')
       const outcome = await this.client.studyKnowledge(this.options.knowledgePreset)
@@ -162,7 +162,7 @@ export class DailyOrchestrator {
     }
 
     if (this.phaseDone(state, 'exams') || isExamComplete(board)) {
-      record('exams', 'skipped', '考试类任务已完成', true)
+      record('exams', 'skipped', '任务已完成', true)
     } else {
       this.options.onStep?.('exams', 'active', '正在开考与挂机')
       const runner = new ExamRunner(
@@ -191,7 +191,7 @@ export class DailyOrchestrator {
     }
 
     if (this.phaseDone(state, 'checkin') || this.checkinDone(board)) {
-      record('checkin', 'skipped', '今日已签到', true)
+      record('checkin', 'skipped', '今日已经完成', true)
     } else {
       this.options.onStep?.('checkin', 'active', '正在签到')
       const required = this.options.checkinRequiredQuestions ?? 50
@@ -309,18 +309,10 @@ export class DailyOrchestrator {
     state.updatedAt = Date.now()
     this.options.store.save(state)
 
-    this.onProgress?.(
-      complete
-        ? '今日 7 项任务全部完成'
-        : `今日任务未全部完成：${board.items
-            .filter((item) =>
-              item.criterion === 'CheckIn'
-                ? item.curAccumulate <= 0
-                : item.curAccumulate < item.maxAccumulate
-            )
-            .map((item) => item.name)
-            .join('、')}`
-    )
+    if (complete) {
+      const total = board.items.reduce((sum, item) => sum + item.curAccumulate, 0)
+      this.onProgress?.(`【今日】7 项任务全部完成，合计 ${total} 分`)
+    }
 
     return { dateKey, phases, board, complete }
   }
