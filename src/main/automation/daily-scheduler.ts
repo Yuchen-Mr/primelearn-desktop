@@ -90,7 +90,9 @@ export class DailyScheduler {
         return
       }
       this.log(
-        status === 'unknown' ? '尚无今日完成记录，开始检查并执行' : '今日还有任务未完成，继续执行'
+        status === 'unknown'
+          ? '尚有账号今日无完成记录，开始检查并执行'
+          : '今日还有任务未完成，继续执行'
       )
       await this.execute('startup')
     } catch (error) {

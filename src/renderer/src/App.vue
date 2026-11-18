@@ -602,11 +602,16 @@ async function toggleRun(): Promise<void> {
     }
   }
 
-  const result = schedulerState.value.paused
-    ? await window.api.scheduler.start()
-    : await window.api.scheduler.stop()
+  const starting = schedulerState.value.paused
+  if (starting) {
+    // 先写“已开始运行”，避免调度器日志（如“今日任务已全部完成”）抢在前面
+    pushLog('已开始运行')
+  }
+
+  const result = starting ? await window.api.scheduler.start() : await window.api.scheduler.stop()
   if (!result.ok) {
     message.value = result.error.message
+    pushLog(`${starting ? '启动' : '停止'}失败：${result.error.message}`)
     return
   }
 
@@ -616,7 +621,6 @@ async function toggleRun(): Promise<void> {
     pushLog('已停止运行')
   } else {
     message.value = `已开始，${enabledCount.value} 个账号将错峰启动`
-    pushLog('已开始运行')
   }
 }
 

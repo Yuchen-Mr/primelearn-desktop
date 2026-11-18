@@ -471,8 +471,10 @@ function createDailyScheduler(
       }
 
       if (runnable.length === 0) {
-        send('所有账号授权均不可用，本次不执行')
-        return false
+        send('所有账号授权均不可用，已停止运行；请续期授权后再点「开始运行」')
+        // 授权问题不是临时故障，重试无意义：停止调度，避免每 30 分钟反复空跑
+        scheduler?.stop()
+        return true
       }
 
       const gate = new WriteGate(60_000, 2)
