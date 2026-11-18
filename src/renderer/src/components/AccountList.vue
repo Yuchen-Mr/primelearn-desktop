@@ -154,8 +154,9 @@ const total = computed(() => props.rows.length)
       </button>
 
       <div v-if="rows.length === 0" class="empty">
-        <h3>还没有账号</h3>
-        <p>添加账号后，程序会自动完成每日签到、学习与考试任务。</p>
+        <h3>还没有添加账号</h3>
+        <p>先添加账号（身份证 + 平台密码），再到设置里选择题库、试卷与阅读文章。</p>
+        <p>其余设置可保持默认；点击「开始运行」后，程序会按每日任务自动执行。</p>
       </div>
 
       <button class="acct-add" type="button" @click.stop="emit('add')">
