@@ -125,7 +125,7 @@ function focusField(id: string): void {
               type="text"
               inputmode="numeric"
               autocomplete="off"
-              placeholder="例如 610524199412261251…"
+              placeholder="请输入18 位身份证号"
               :aria-invalid="touched.idCard && !!idCardError"
               :aria-describedby="idCardError && touched.idCard ? 'idcard-error' : undefined"
               @blur="touched.idCard = true"
