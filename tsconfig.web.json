@@ -8,6 +8,7 @@
   ],
   "compilerOptions": {
     "composite": true,
+    "noImplicitAny": true,
     "paths": {
       "@renderer/*": [
         "./src/renderer/src/*"

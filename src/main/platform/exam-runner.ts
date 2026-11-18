@@ -17,6 +17,7 @@ import { ensureExamBank } from './bank-switch'
 import type { PaperMetaStore } from './paper-meta-store'
 import { buildExamAnswer } from './exam-parsers'
 import { formatDuration, formatError } from './format'
+import { computeSettleDeadline, shouldStopOpening } from './exam-timing'
 import {
   todayKey,
   type ExamSessionStore,
@@ -958,8 +959,7 @@ export class ExamRunner {
 
   /** 结算当天截止时间（23:59，不跨日）。 */
   private settleDeadline(): number {
-    const now = new Date()
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 0, 0).getTime()
+    return computeSettleDeadline()
   }
 
   /** 结算重试：多次退避，且每次先读 Mark/流水做幂等跳过。 */
@@ -1144,19 +1144,14 @@ export class ExamRunner {
 
   /** 距截止时间（或零点）不足预留时间时不再开新场。 */
   private shouldStopOpening(holdSeconds = 0): boolean {
-    // 预留：临近零点缓冲 + 结算重试窗口（10 分钟）；再叠加本场挂机时长
-    const bufferMinutes = (this.options.stopBeforeMidnightMinutes ?? 5) + 10
-    const reserveMs = bufferMinutes * 60 * 1000
-    const holdMs = Math.max(0, holdSeconds) * 1000
-    const now = Date.now()
-
-    if (this.options.deadlineAt && now + reserveMs >= this.options.deadlineAt) {
-      return true
-    }
-
-    const date = new Date(now)
-    const minutes = date.getHours() * 60 + date.getMinutes()
-    return (24 * 60 - minutes) * 60 * 1000 <= holdMs + reserveMs
+    return shouldStopOpening(
+      Date.now(),
+      {
+        deadlineAt: this.options.deadlineAt,
+        stopBeforeMidnightMinutes: this.options.stopBeforeMidnightMinutes
+      },
+      holdSeconds
+    )
   }
 
   /** 网页版考试期间每 60 秒一次心跳；提示时间到/已收卷时提前交卷。 */

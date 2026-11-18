@@ -1,6 +1,10 @@
 {
   "name": "primelearn",
+  "private": true,
   "version": "1.0.0",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "PrimeLearn素质兴安考试平台自动化客户端",
   "main": "./out/main/index.js",
   "author": "PrimeLearn <dev@primelearn.local>",
