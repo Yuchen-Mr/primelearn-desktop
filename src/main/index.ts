@@ -25,7 +25,7 @@ import { TelemetryWriter } from './logging/telemetry'
 import { computeRunDeadline } from './automation/run-window'
 import { registerAccountIpc } from './ipc/accounts'
 import { LicenseCache } from './license/license-cache'
-import { LicenseClient, type LicenseChecker } from './license/license-client'
+import { LicenseClient, type LicenseChecker, type LicenseVerdict } from './license/license-client'
 import { DEFAULT_LICENSE_ENDPOINT, LICENSE_PUBLIC_KEY_BASE64 } from './license/license-config'
 import { LicenseService, isLicenseAllowed } from './license/license-service'
 import { registerLicenseIpc } from './ipc/license'
@@ -451,13 +451,30 @@ function createDailyScheduler(
       await warnIfClockSkewed(baseUrl, send)
 
       // 授权校验：不可用的账号不参与本轮（含断网当天兜底）
+      // 同样给 8 秒整体上限：授权服务不可达时用本地缓存判断，避免长时间卡住
+      const verdicts = await Promise.race([
+        license.checkAll(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000))
+      ])
+      if (!verdicts) {
+        send('授权校验超时（8 秒），本次按本地授权状态判断')
+      }
+      const cachedVerdict = (id: string): LicenseVerdict =>
+        license.cached(id) ?? {
+          status: 'unknown',
+          expiresAt: null,
+          verifiedAt: Date.now(),
+          offline: true,
+          message: '授权校验超时，且无本地缓存'
+        }
+
       const runnable: typeof credentials = []
       for (const account of credentials) {
         if (signal.aborted) {
           break
         }
 
-        const verdict = await license.check(account.id)
+        const verdict = verdicts?.get(account.id) ?? cachedVerdict(account.id)
         if (isLicenseAllowed(verdict)) {
           runnable.push(account)
           if (verdict.offline) {
@@ -726,7 +743,33 @@ function createDailyScheduler(
       if (enabled.length === 0) {
         return { ok: true }
       }
-      const verdicts = await license.checkAll()
+      // 授权服务若不可达，单账号最坏要 30 秒（2 次×15 秒超时）；
+      // 这里给整体 8 秒上限，超时后改用本地缓存判断，避免“点开始卡几分钟”
+      const preStartTimeoutMs = 8_000
+      const raced = await Promise.race([
+        license.checkAll(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), preStartTimeoutMs))
+      ])
+      const verdicts =
+        raced ??
+        new Map(
+          enabled.map((account) => {
+            const cached = license.cached(account.id)
+            const verdict =
+              cached ??
+              ({
+                status: 'unknown' as const,
+                expiresAt: null,
+                verifiedAt: Date.now(),
+                offline: true,
+                message: '授权校验超时，且无本地缓存'
+              } as const)
+            return [account.id, verdict] as const
+          })
+        )
+      if (!raced) {
+        send(`授权校验超时（${preStartTimeoutMs / 1000} 秒），本次按本地授权状态判断`)
+      }
       let blocked = 0
       for (const account of enabled) {
         const verdict = verdicts.get(account.id)

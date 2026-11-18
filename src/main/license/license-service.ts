@@ -121,14 +121,11 @@ export class LicenseService {
 
   /** 校验全部启用账号，返回 accountId → 结论。 */
   async checkAll(): Promise<Map<string, LicenseVerdict>> {
-    const result = new Map<string, LicenseVerdict>()
-    for (const account of this.accounts.list()) {
-      if (!account.enabled) {
-        continue
-      }
-      result.set(account.id, await this.check(account.id))
-    }
-    return result
+    const enabled = this.accounts.list().filter((account) => account.enabled)
+    const entries = await Promise.all(
+      enabled.map(async (account) => [account.id, await this.check(account.id)] as const)
+    )
+    return new Map(entries)
   }
 
   /** 只读缓存，不发请求；用于列表展示。 */
