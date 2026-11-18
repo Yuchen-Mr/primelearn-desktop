@@ -1,4 +1,4 @@
-import { ipcMain, Notification, shell } from 'electron'
+import { Notification, shell } from 'electron'
 import {
   SCHEDULER_CHANNELS,
   SETTINGS_CHANNELS,
@@ -17,6 +17,7 @@ import {
 import type { DailyScheduler } from '../automation/daily-scheduler'
 import type { RunLogStore } from '../logging/run-log-store'
 import type { SettingsStore } from '../storage/settings-store'
+import { registerTrusted } from './trust'
 
 /** 题库链路读取器；每一步都复用第一个启用账号登录。 */
 export interface BankReader {
@@ -74,9 +75,9 @@ export function registerSettingsIpc(
   logDir: string,
   platform: PlatformGateway
 ): void {
-  ipcMain.handle(SETTINGS_CHANNELS.get, () => success(settings.get()))
+  registerTrusted(SETTINGS_CHANNELS.get, () => success(settings.get()))
 
-  ipcMain.handle(SETTINGS_CHANNELS.bankUnits, async (): Promise<IpcResult<BankCatalogDto>> => {
+  registerTrusted(SETTINGS_CHANNELS.bankUnits, async (): Promise<IpcResult<BankCatalogDto>> => {
     try {
       return success(await banks.units())
     } catch (error) {
@@ -84,7 +85,7 @@ export function registerSettingsIpc(
     }
   })
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.bankStyles,
     async (_event, unitId: unknown): Promise<IpcResult<ExamStyleDto[]>> => {
       if (typeof unitId !== 'string' || !unitId) {
@@ -99,7 +100,7 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.bankYears,
     async (
       _event,
@@ -124,7 +125,7 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.bankList,
     async (
       _event,
@@ -152,7 +153,7 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.papers,
     async (_event, bankId: unknown): Promise<IpcResult<PaperPresetInfoDto>> => {
       if (bankId !== undefined && typeof bankId !== 'string') {
@@ -167,7 +168,7 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.save,
     (_event, input: Partial<ExamSettingsDto> | undefined): IpcResult<ExamSettingsDto> => {
       try {
@@ -181,7 +182,7 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.readingCategories,
     async (): Promise<IpcResult<ReadingCatalogDto>> => {
       try {
@@ -192,7 +193,7 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.readingChildren,
     async (
       _event,
@@ -211,7 +212,7 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.readingArticles,
     async (_event, categoryId: unknown): Promise<IpcResult<ReadingArticleListDto>> => {
       if (typeof categoryId !== 'string' || !categoryId) {
@@ -226,7 +227,7 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(SETTINGS_CHANNELS.testNotification, (): IpcResult<{ shown: boolean }> => {
+  registerTrusted(SETTINGS_CHANNELS.testNotification, (): IpcResult<{ shown: boolean }> => {
     if (!Notification.isSupported()) {
       return failure('NOT_SUPPORTED', '当前系统不支持通知')
     }
@@ -238,7 +239,7 @@ export function registerSettingsIpc(
     return success({ shown: true })
   })
 
-  ipcMain.handle(
+  registerTrusted(
     SETTINGS_CHANNELS.openLogDir,
     async (): Promise<IpcResult<{ opened: boolean }>> => {
       const error = await shell.openPath(logDir)
@@ -246,11 +247,11 @@ export function registerSettingsIpc(
     }
   )
 
-  ipcMain.handle(SCHEDULER_CHANNELS.status, () =>
+  registerTrusted(SCHEDULER_CHANNELS.status, () =>
     success(statusOf(getScheduler(), platform.getBaseUrl()))
   )
 
-  ipcMain.handle(SCHEDULER_CHANNELS.start, () => {
+  registerTrusted(SCHEDULER_CHANNELS.start, () => {
     const scheduler = getScheduler()
     if (!scheduler || !platform.getBaseUrl()) {
       return failure('NO_BASE_URL', '请先在设置中填写平台地址')
@@ -265,7 +266,7 @@ export function registerSettingsIpc(
     return success(statusOf(scheduler, platform.getBaseUrl()))
   })
 
-  ipcMain.handle(SCHEDULER_CHANNELS.stop, () => {
+  registerTrusted(SCHEDULER_CHANNELS.stop, () => {
     const scheduler = getScheduler()
     if (!scheduler) {
       return failure('NO_SCHEDULER', '未配置平台地址')

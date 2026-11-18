@@ -604,8 +604,8 @@ export class ExamRunner {
         break
       }
 
-      if (this.shouldStopOpening() || todayKey() !== this.state.dateKey) {
-        this.onProgress?.('【考试】临近截止时间或已跨天，不再开剩余场次')
+      if (this.shouldStopOpening(active.plan.holdSeconds) || todayKey() !== this.state.dateKey) {
+        this.onProgress?.('【考试】剩余时间不足以完成挂机与结算，不再开剩余场次')
         break
       }
 
@@ -961,7 +961,7 @@ export class ExamRunner {
   /** 结算当天截止时间（23:45，不跨日）。 */
   private settleDeadline(): number {
     const now = new Date()
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 45, 0, 0).getTime()
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 0, 0).getTime()
   }
 
   /** 结算重试：多次退避，且每次先读 Mark/流水做幂等跳过。 */
@@ -1145,17 +1145,20 @@ export class ExamRunner {
   }
 
   /** 距截止时间（或零点）不足预留时间时不再开新场。 */
-  private shouldStopOpening(): boolean {
-    const reserveMs = (this.options.stopBeforeMidnightMinutes ?? 5) * 60 * 1000
+  private shouldStopOpening(holdSeconds = 0): boolean {
+    // 预留：临近零点缓冲 + 结算重试窗口（10 分钟）；再叠加本场挂机时长
+    const bufferMinutes = (this.options.stopBeforeMidnightMinutes ?? 5) + 10
+    const reserveMs = bufferMinutes * 60 * 1000
+    const holdMs = Math.max(0, holdSeconds) * 1000
     const now = Date.now()
 
-    if (this.options.deadlineAt && now + reserveMs >= this.options.deadlineAt) {
+    if (this.options.deadlineAt && now + holdMs + reserveMs >= this.options.deadlineAt) {
       return true
     }
 
     const date = new Date(now)
     const minutes = date.getHours() * 60 + date.getMinutes()
-    return 24 * 60 - minutes <= (this.options.stopBeforeMidnightMinutes ?? 5)
+    return (24 * 60 - minutes) * 60 * 1000 <= holdMs + reserveMs
   }
 
   /** 网页版考试期间每 60 秒一次心跳；提示时间到/已收卷时提前交卷。 */

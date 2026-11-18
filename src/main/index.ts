@@ -12,6 +12,7 @@ import {
   screen
 } from 'electron'
 import { join } from 'path'
+import { pathToFileURL } from 'node:url'
 import { existsSync, readFileSync } from 'node:fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -178,7 +179,7 @@ function createWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
-      sandbox: false
+      sandbox: true
     }
   })
 
@@ -206,8 +207,9 @@ function createWindow(): BrowserWindow {
 
   // 阻止窗口内导航到非应用页面（本地文件或开发服务器除外）
   const devUrl = process.env['ELECTRON_RENDERER_URL']
+  const rendererRoot = pathToFileURL(join(__dirname, '../renderer/')).toString()
   const isAllowedNavigation = (target: string): boolean => {
-    if (target.startsWith('file://')) {
+    if (target.startsWith(rendererRoot)) {
       return true
     }
     return !!devUrl && target.startsWith(devUrl)

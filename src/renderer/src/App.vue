@@ -532,7 +532,7 @@ function pushLog(text: string, account = ''): void {
   }
 }
 
-async function refresh(): Promise<void> {
+async function refreshInner(): Promise<void> {
   const [listed, progressed, running] = await Promise.all([
     window.api.accounts.list(),
     window.api.accounts.progress(),
@@ -549,6 +549,19 @@ async function refresh(): Promise<void> {
   runtimes.value = running.ok ? running.data : []
   if (!accounts.value.some((account) => account.id === selectedId.value)) {
     selectedId.value = accounts.value[0]?.id ?? ''
+  }
+}
+
+let refreshInFlight = false
+async function refresh(): Promise<void> {
+  if (refreshInFlight) {
+    return
+  }
+  refreshInFlight = true
+  try {
+    await refreshInner()
+  } finally {
+    refreshInFlight = false
   }
 }
 

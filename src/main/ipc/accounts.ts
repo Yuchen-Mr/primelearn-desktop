@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { registerTrusted } from './trust'
 import { join } from 'node:path'
 import {
   ACCOUNT_CHANNELS,
@@ -122,17 +122,17 @@ export function registerAccountIpc(
   runtime: RuntimeRegistry,
   license: LicenseService
 ): void {
-  ipcMain.handle(ACCOUNT_CHANNELS.list, () =>
+  registerTrusted(ACCOUNT_CHANNELS.list, () =>
     success(accounts.list().map((account) => ({ ...account, license: license.cached(account.id) })))
   )
 
-  ipcMain.handle(ACCOUNT_CHANNELS.progress, () => success(readProgress(accounts, dataDir)))
+  registerTrusted(ACCOUNT_CHANNELS.progress, () => success(readProgress(accounts, dataDir)))
 
-  ipcMain.handle(ACCOUNT_CHANNELS.runtime, (): IpcResult<AccountRuntimeDto[]> =>
+  registerTrusted(ACCOUNT_CHANNELS.runtime, (): IpcResult<AccountRuntimeDto[]> =>
     success(runtime.list())
   )
 
-  ipcMain.handle(
+  registerTrusted(
     ACCOUNT_CHANNELS.add,
     async (_event, input: Partial<AddAccountInput> | undefined): Promise<IpcResult<AccountDto>> => {
       const idCard = typeof input?.idCard === 'string' ? input.idCard.trim() : ''
@@ -198,7 +198,7 @@ export function registerAccountIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     ACCOUNT_CHANNELS.setEnabled,
     (_event, id: unknown, enabled: unknown): IpcResult<AccountDto> => {
       if (typeof id !== 'string' || typeof enabled !== 'boolean') {
@@ -210,7 +210,7 @@ export function registerAccountIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     ACCOUNT_CHANNELS.remove,
     (_event, id: unknown): IpcResult<{ removed: boolean }> => {
       if (typeof id !== 'string') {
@@ -221,7 +221,7 @@ export function registerAccountIpc(
     }
   )
 
-  ipcMain.handle(
+  registerTrusted(
     ACCOUNT_CHANNELS.verify,
     async (_event, id: unknown): Promise<IpcResult<AccountVerifyResult>> => {
       if (typeof id !== 'string') {

@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { registerTrusted } from './trust'
 import { LOGS_CHANNELS, type DailyLogDto, type IpcResult } from '../../shared/ipc'
 import { filterLogsSince, type RunLogStore } from '../logging/run-log-store'
 
@@ -10,7 +10,7 @@ import { filterLogsSince, type RunLogStore } from '../logging/run-log-store'
  */
 export function registerLogsIpc(logs: RunLogStore): void {
   const sessionStartedAt = Date.now()
-  ipcMain.handle(LOGS_CHANNELS.list, (): IpcResult<DailyLogDto[]> => ({
+  registerTrusted(LOGS_CHANNELS.list, (): IpcResult<DailyLogDto[]> => ({
     ok: true,
     data: filterLogsSince(logs.read(), sessionStartedAt)
   }))
