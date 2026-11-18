@@ -73,23 +73,23 @@ export interface TaskBoardSnapshot {
   todayPoints: number | null
 }
 
-/** 平台建议的视频学习时段：21:00–06:00（仅前端弹窗提示，接口不校验）。 */
+/** 平台规定的视频学习时段：21:00–08:00（网页弹窗：因系统带宽不足，早 8 点至 21 点不开放）。 */
 export function isVideoWindowOpen(date = new Date()): boolean {
   const hour = date.getHours()
-  return hour >= 21 || hour < 6
+  return hour >= 21 || hour < 8
 }
 
 /**
- * 是否按平台建议时段严格拦截视频学习。
- * 默认不拦（待白天实测确认真正的可做时段）；设 PRIMELEARN_VIDEO_WINDOW_STRICT=1 开启。
+ * 是否按平台时段拦截视频学习。
+ * 默认开启；如需临时放开（仅测试用）设 PRIMELEARN_VIDEO_WINDOW_STRICT=0。
  */
 export function isVideoWindowEnforced(): boolean {
-  return process.env.PRIMELEARN_VIDEO_WINDOW_STRICT === '1'
+  return process.env.PRIMELEARN_VIDEO_WINDOW_STRICT !== '0'
 }
 
 /** 视频被平台时段规则挡住时的统一文案（不含任务名前缀）。 */
 export const VIDEO_WINDOW_SKIP_MESSAGE =
-  '本次未执行因平台规则限制（因系统带宽不足，6 点至 21 点不开放），将在开放时段自动补做'
+  '本次未执行因平台规则限制（因系统带宽不足，早 8 点至 21 点不开放），将在开放时段自动补做'
 
 /** 当前是否应跳过视频：仅当开启严格模式且不在建议时段。 */
 export function shouldSkipVideoByWindow(date = new Date()): boolean {

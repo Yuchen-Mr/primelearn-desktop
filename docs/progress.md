@@ -81,7 +81,7 @@
   - 全 Esdt 参数的写接口 `SetOnlineTestOne`（进入考试，用不存在的 ksmxid 探测，零副作用）在 `0 / ±24h` 下**均被受理**；
   - 结论：平台不校验 `v2.{ts}` 新鲜度，**时钟偏差不会导致请求被拒**。
 - **答题与结算根本不含时间戳**：`DoWriteAnswerAll`（answer+ksmxid）、`CEndTimeMobil`（ksmxid+空串）、`CEndTimeOne`（ksmxid+`mxid2`/`mxid3`，仅 AES/RSA）、`ExamClock*`（ksmxid）、`CreateTempExamOne`（全明文）——这些关键写操作没有任何 Esdt 令牌，因此不受时钟影响。
-- 时钟偏差仍需关注的是**本地逻辑**：日切（`todayKey`）与视频时段判断（平台前端提示 6 点至 21 点不开放，接口不校验，默认不拦截），因此保留「偏差 > 5 分钟仅告警」。
+- 时钟偏差仍需关注的是**本地逻辑**：日切（`todayKey`）与视频时段判断（平台规则 21:00–08:00 开放，早 8 点至 21 点不开放；默认按时段拦截），因此保留「偏差 > 5 分钟仅告警」。
 
 ## 未完成
 

@@ -836,7 +836,7 @@ async function main(): Promise<void> {
 
   if (command === 'video' || command === 'all') {
     if (!isVideoWindowOpen()) {
-      console.log('提示：平台弹窗称 6 点至 21 点不开放（仅前端提示、接口不校验）；默认不拦截。')
+      console.log('提示：视频学习仅 21:00–08:00 开放（平台弹窗：早 8 点至 21 点不开放）。')
     }
     await runTask(() => client.studyVideo())
   }
