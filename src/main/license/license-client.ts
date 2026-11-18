@@ -215,6 +215,9 @@ export class LicenseClient {
         verifiedAt: now,
         signature
       })
+    } else if ((status === 'expired' || status === 'revoked') && this.options.cache.remove) {
+      // 服务端判定过期/撤销：清掉本地缓存，避免同日兜底或界面继续显示已授权
+      this.options.cache.remove(input.cacheKey)
     }
 
     return {

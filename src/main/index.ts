@@ -353,7 +353,7 @@ function createDailyScheduler(
   let recentLicenseAt = 0
   const readLicenseVerdicts = async (): Promise<Map<string, LicenseVerdict>> => {
     const now = Date.now()
-    if (recentLicenseVerdicts && now - recentLicenseAt < 60_000) {
+    if (recentLicenseVerdicts && now - recentLicenseAt < 15_000) {
       return recentLicenseVerdicts
     }
 
@@ -362,6 +362,11 @@ function createDailyScheduler(
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000))
     ])
     if (raced) {
+      for (const [id, verdict] of raced) {
+        if (verdict.status === 'active' && verdict.expiresAt && verdict.expiresAt <= Date.now()) {
+          raced.set(id, { ...verdict, status: 'expired', message: '授权已到期' })
+        }
+      }
       recentLicenseVerdicts = raced
       recentLicenseAt = Date.now()
       return raced

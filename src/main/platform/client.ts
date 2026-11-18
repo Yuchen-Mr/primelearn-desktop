@@ -737,11 +737,10 @@ export class PlatformClient {
 
   /** 考试心跳；网页版考试期间每 60 秒调用一次，返回「时间到 / 已收卷」等提示。 */
   async heartbeatExam(ksmxid: string, type: 1 | 2): Promise<string> {
-    return this.write(() =>
-      this.http.postForm(type === 2 ? '/Home/ExamClockOne' : '/Home/ExamClockMobil', {
-        ksmxid
-      })
-    )
+    // 心跳是只读轮询：不占写闸门，避免与 submit/settle 争用导致超时
+    return this.http.postForm(type === 2 ? '/Home/ExamClockOne' : '/Home/ExamClockMobil', {
+      ksmxid
+    })
   }
 
   /** 读取最近积分流水。 */

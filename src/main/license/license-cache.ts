@@ -21,6 +21,7 @@ interface CacheFile {
 export interface LicenseCacheLike {
   get(cacheKey: string): CachedLicense | null
   save(entry: CachedLicense): void
+  remove?(cacheKey: string): void
 }
 
 /**

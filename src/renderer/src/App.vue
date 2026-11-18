@@ -552,17 +552,15 @@ async function refreshInner(): Promise<void> {
   }
 }
 
-let refreshInFlight = false
+let refreshInFlight: Promise<void> | null = null
 async function refresh(): Promise<void> {
   if (refreshInFlight) {
-    return
+    return refreshInFlight
   }
-  refreshInFlight = true
-  try {
-    await refreshInner()
-  } finally {
-    refreshInFlight = false
-  }
+  refreshInFlight = refreshInner().finally(() => {
+    refreshInFlight = null
+  })
+  return refreshInFlight
 }
 
 async function refreshScheduler(): Promise<void> {

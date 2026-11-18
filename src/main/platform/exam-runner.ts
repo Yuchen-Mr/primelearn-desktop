@@ -300,9 +300,7 @@ export class ExamRunner {
       }
 
       if (this.shouldStopOpening()) {
-        this.onProgress?.(
-          `【考试】距截止时间（或零点）不足 ${this.options.stopBeforeMidnightMinutes ?? 5} 分钟，不再开新场`
-        )
+        this.onProgress?.(`【考试】剩余时间不足以完成挂机与结算预留，不再开新场`)
         return this.finish(before, rounds)
       }
 
@@ -958,7 +956,7 @@ export class ExamRunner {
     }
   }
 
-  /** 结算当天截止时间（23:45，不跨日）。 */
+  /** 结算当天截止时间（23:59，不跨日）。 */
   private settleDeadline(): number {
     const now = new Date()
     return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 0, 0).getTime()
@@ -1152,7 +1150,7 @@ export class ExamRunner {
     const holdMs = Math.max(0, holdSeconds) * 1000
     const now = Date.now()
 
-    if (this.options.deadlineAt && now + holdMs + reserveMs >= this.options.deadlineAt) {
+    if (this.options.deadlineAt && now + reserveMs >= this.options.deadlineAt) {
       return true
     }
 
