@@ -392,6 +392,12 @@ function createDailyScheduler(
         return true
       }
 
+      if (!accounts.list().some((account) => account.enabled)) {
+        send('尚未添加账号，请先添加并启用账号')
+        // 配置缺失不算执行失败，不做退避
+        return true
+      }
+
       const examSettings = settings.get()
       const paperMeta = new PaperMetaStore(join(dataDir, 'paper-meta.json'))
       const missing: string[] = []
@@ -710,8 +716,10 @@ function createDailyScheduler(
     onLog: send
   })
 
-  // 不自动开始：应用打开只是待命，用户点「开始运行」才进入调度
-  send('调度未启动，等待手动开始运行')
+  // 不自动开始：应用打开只是待命。无启用账号时不写日志（界面已有空状态引导）
+  if (accounts.list().some((account) => account.enabled)) {
+    send('调度待命：点击「开始运行」后执行')
+  }
   return dailyScheduler
 }
 
