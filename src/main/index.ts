@@ -357,32 +357,38 @@ function createDailyScheduler(
       }
       refreshTrayMenu()
     },
-    isComplete: async () => {
+    todayStatus: async () => {
       const dateKey = todayKey()
       const enabled = accounts.list().filter((account) => account.enabled)
       if (enabled.length === 0) {
-        return true
+        return 'complete' as const
       }
 
+      let missing = false
       for (const account of enabled) {
         if (!account.userId) {
-          return false
+          return 'unknown' as const
         }
 
-        const state = new DailyRunStore(
-          join(dataDir, 'daily-runs', `${storeFileKey(account.userId)}.json`)
+        const snapshot = new ProgressStore(
+          join(dataDir, 'progress', `${storeFileKey(account.userId)}.json`)
         ).load()
-        if (
-          !state ||
-          state.accountKey !== account.userId ||
-          state.dateKey !== dateKey ||
-          !state.complete
-        ) {
-          return false
+        if (!snapshot || snapshot.accountKey !== account.userId || snapshot.dateKey !== dateKey) {
+          missing = true
+          continue
+        }
+
+        const incomplete = snapshot.tasks.some((task) =>
+          task.criterion === 'CheckIn'
+            ? task.curAccumulate <= 0
+            : task.curAccumulate < task.maxAccumulate
+        )
+        if (incomplete) {
+          return 'pending' as const
         }
       }
 
-      return true
+      return missing ? ('unknown' as const) : ('complete' as const)
     },
     run: async (_trigger, signal) => {
       const baseUrl = getBaseUrl()
@@ -1034,6 +1040,42 @@ app
     pingLicense().catch((error) => console.warn('[授权] 状态推送失败', error))
     runLicenseCheck().catch((error) => console.warn('[授权] 校验失败', error))
     pingPlatform().catch((error) => console.warn('[平台] 状态推送失败', error))
+    /** 启动时只读同步各账号今日任务状态，便于界面与调度判断。 */
+    const syncAccountProgress = async (): Promise<void> => {
+      const baseUrl = getBaseUrl()
+      if (!baseUrl) {
+        return
+      }
+      for (const credential of accounts.enabledCredentials()) {
+        try {
+          const client = new PlatformClient({
+            baseUrl,
+            idCard: credential.idCard,
+            password: credential.password
+          })
+          const { login } = await client.login()
+          const board = await client.getTaskBoard()
+          let todayPoints: number | null = null
+          let signDays: number | null = null
+          try {
+            todayPoints = (await client.refreshFirstIndex()).todayPoints
+          } catch (error) {
+            console.warn('[同步] 读取今日积分失败', error)
+          }
+          try {
+            signDays = (await client.getSignInInfo()).continuousDays
+          } catch (error) {
+            console.warn('[同步] 读取签到信息失败', error)
+          }
+          new ProgressStore(join(dataDir, 'progress', `${storeFileKey(login.userId)}.json`)).save(
+            createProgressSnapshot(login.userId, board, todayPoints, todayKey(), signDays)
+          )
+        } catch (error) {
+          console.warn('[同步] 账号状态失败', error)
+        }
+      }
+    }
+
     scheduler = createDailyScheduler(
       () => mainWindow,
       accounts,
@@ -1054,6 +1096,7 @@ app
       join(dataDir, 'logs'),
       { getBaseUrl }
     )
+    void syncAccountProgress().catch((error) => console.warn('[同步] 账号状态失败', error))
     createTray()
 
     app.on('activate', function () {

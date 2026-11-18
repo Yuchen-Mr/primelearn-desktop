@@ -4,6 +4,9 @@ import { capDelayUntilMidnight, nextScanDelayMinutes } from './scan-policy'
 /** 触发来源：启动补跑 / 日切全量 / 周期扫描。 */
 export type SchedulerTrigger = 'startup' | 'daily' | 'scan'
 
+/** 今日任务状态：全部完成 / 有未完成 / 尚无记录（新账号或今天没跑过）。 */
+export type TodayStatus = 'complete' | 'pending' | 'unknown'
+
 export interface SchedulerStatus {
   running: boolean
   paused: boolean
@@ -12,8 +15,8 @@ export interface SchedulerStatus {
 export interface DailySchedulerOptions {
   /** 执行一轮；返回 false 表示本轮失败（用于退避）。 */
   run: (trigger: SchedulerTrigger, signal: AbortSignal) => Promise<boolean>
-  /** 今日是否全部完成；完成时周期扫描直接跳过。 */
-  isComplete: () => Promise<boolean>
+  /** 今日任务状态；complete 时周期扫描直接跳过。 */
+  todayStatus: () => Promise<TodayStatus>
   /** 周期扫描间隔（分钟），默认 30。 */
   scanIntervalMinutes?: number
   /** 零点唤醒宽限（秒），默认 60；0 表示零点整点即扫。 */
@@ -81,10 +84,15 @@ export class DailyScheduler {
         return
       }
 
-      if (!(await this.options.isComplete())) {
-        this.log('检测到今日任务未完成，开始补跑')
-        await this.execute('startup')
+      const status = await this.options.todayStatus()
+      if (status === 'complete') {
+        this.log('今日任务已全部完成，无需执行')
+        return
       }
+      this.log(
+        status === 'unknown' ? '尚无今日完成记录，开始检查并执行' : '今日还有任务未完成，继续执行'
+      )
+      await this.execute('startup')
     } catch (error) {
       this.log(`启动补跑失败：${this.describe(error)}`)
     } finally {
@@ -140,7 +148,7 @@ export class DailyScheduler {
 
     if (!isNewDay) {
       try {
-        if (await this.options.isComplete()) {
+        if ((await this.options.todayStatus()) === 'complete') {
           return
         }
       } catch (error) {
@@ -160,7 +168,11 @@ export class DailyScheduler {
     this.running = true
     this.controller = new AbortController()
     this.emitState()
-    this.log(`开始执行（${this.triggerLabel(trigger)}）`)
+    if (trigger === 'daily') {
+      this.log('开始执行（日切全量）')
+    } else if (trigger === 'scan') {
+      this.log('定时检查：开始补跑')
+    }
     try {
       const ok = await this.options.run(trigger, this.controller.signal)
       this.failedStreak = ok ? 0 : this.failedStreak + 1
@@ -178,14 +190,6 @@ export class DailyScheduler {
 
   private currentDateKey(): string {
     return todayKey(this.options.now?.() ?? new Date())
-  }
-
-  private triggerLabel(trigger: SchedulerTrigger): string {
-    if (trigger === 'daily') {
-      return '日切全量'
-    }
-
-    return trigger === 'scan' ? '周期扫描' : '启动补跑'
   }
 
   private emitState(): void {

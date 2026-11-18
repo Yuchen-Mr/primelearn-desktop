@@ -15,7 +15,7 @@ import type { LicenseStatus } from '../license/license-signature'
 import { PlatformClient } from '../platform/client'
 import { storeFileKey, todayKey } from '../platform/exam-session-store'
 import type { LoginResult } from '../platform/types'
-import { ProgressStore } from '../platform/progress-store'
+import { ProgressStore, createProgressSnapshot } from '../platform/progress-store'
 import type { AccountStore } from '../storage/account-store'
 
 function success<T>(data: T): IpcResult<T> {
@@ -90,6 +90,30 @@ function readProgress(accounts: AccountStore, dataDir: string): AccountProgressD
   return result
 }
 
+/** 登录后只读同步一次任务板，生成当天进度快照。 */
+async function syncProgressSnapshot(
+  client: PlatformClient,
+  dataDir: string,
+  accountKey: string
+): Promise<void> {
+  const board = await client.getTaskBoard()
+  let todayPoints: number | null = null
+  let signDays: number | null = null
+  try {
+    todayPoints = (await client.refreshFirstIndex()).todayPoints
+  } catch (error) {
+    console.warn('[同步] 读取今日积分失败', error)
+  }
+  try {
+    signDays = (await client.getSignInInfo()).continuousDays
+  } catch (error) {
+    console.warn('[同步] 读取签到信息失败', error)
+  }
+  new ProgressStore(join(dataDir, 'progress', `${storeFileKey(accountKey)}.json`)).save(
+    createProgressSnapshot(accountKey, board, todayPoints, todayKey(), signDays)
+  )
+}
+
 /** 注册账号管理 IPC；只传摘要，明文凭据不出主进程。 */
 export function registerAccountIpc(
   accounts: AccountStore,
@@ -159,6 +183,12 @@ export function registerAccountIpc(
           name: rawName || undefined
         })
         accounts.markLogin(created.id, login.userId, login.userName)
+        try {
+          const syncClient = new PlatformClient({ baseUrl: getBaseUrl(), idCard, password })
+          await syncProgressSnapshot(syncClient, dataDir, login.userId)
+        } catch (error) {
+          console.warn('[同步] 添加账号后同步进度失败', error)
+        }
         const saved = accounts.list().find((account) => account.id === created.id) ?? created
         return success(saved)
       } catch (error) {
@@ -213,6 +243,11 @@ export function registerAccountIpc(
         })
         const { login } = await client.login()
         accounts.markLogin(id, login.userId, login.userName)
+        try {
+          await syncProgressSnapshot(client, dataDir, login.userId)
+        } catch (error) {
+          console.warn('[同步] 校验后同步进度失败', error)
+        }
         return success({
           success: true,
           message: '登录成功',

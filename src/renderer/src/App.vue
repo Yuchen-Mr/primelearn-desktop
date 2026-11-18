@@ -824,7 +824,8 @@ onMounted(async () => {
     now.value = Date.now()
     // 运行中每 5 秒拉一次进度，避免个别阶段（如签到）没有日志事件导致界面滞后
     tickCount += 1
-    if (tickCount % 5 === 0 && !schedulerState.value.paused) {
+    const running = !schedulerState.value.paused
+    if ((running && tickCount % 5 === 0) || tickCount % 30 === 0) {
       void refresh()
     }
   }, 1000)
