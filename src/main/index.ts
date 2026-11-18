@@ -2,7 +2,6 @@ import {
   app,
   shell,
   BrowserWindow,
-  ipcMain,
   Menu,
   Notification,
   Tray,
@@ -170,6 +169,9 @@ function createWindow(): BrowserWindow {
     icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
       sandbox: false
     }
   })
@@ -189,9 +191,28 @@ function createWindow(): BrowserWindow {
   })
 
   win.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    // 只允许打开 http/https 外链，拒绝 file:// 与自定义协议
+    if (/^https?:\/\//i.test(details.url)) {
+      void shell.openExternal(details.url)
+    }
     return { action: 'deny' }
   })
+
+  // 阻止窗口内导航到非应用页面（本地文件或开发服务器除外）
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  const isAllowedNavigation = (target: string): boolean => {
+    if (target.startsWith('file://')) {
+      return true
+    }
+    return !!devUrl && target.startsWith(devUrl)
+  }
+  const guardNavigation = (event: Electron.Event, url: string): void => {
+    if (!isAllowedNavigation(url)) {
+      event.preventDefault()
+    }
+  }
+  win.webContents.on('will-navigate', guardNavigation)
+  win.webContents.on('will-redirect', guardNavigation)
 
   // HMR for renderer base on electron-vite usage
   // see https://github.com/alex8088/electron-vite
@@ -781,239 +802,245 @@ if (!gotSingleInstanceLock) {
 
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
-app.whenReady().then(() => {
-  const startupStartedAt = Date.now()
-  electronApp.setAppUserModelId('com.shaanmei.primelearn')
+app
+  .whenReady()
+  .then(() => {
+    const startupStartedAt = Date.now()
+    electronApp.setAppUserModelId('com.shaanmei.primelearn')
 
-  app.on('browser-window-created', (_, window) => {
-    optimizer.watchWindowShortcuts(window)
-  })
-
-  ipcMain.on('ping', () => console.log('pong'))
-
-  loadDevEnv()
-  const dataDir = resolveDataDir()
-  const accounts = new AccountStore(join(dataDir, 'accounts.json'), createSafeCipher())
-  const runtime = new RuntimeRegistry()
-  const settings = new SettingsStore(join(dataDir, 'settings.json'))
-  settingsRef = settings
-  /** 当前生效的平台地址：设置里保存的优先，其次环境变量（开发用）。 */
-  const getBaseUrl = (): string =>
-    settings.get().baseUrl || (process.env.PRIMELEARN_BASE_URL?.trim() ?? '')
-  const logStore = new RunLogStore(join(dataDir, 'logs'))
-  // 授权校验：Edge Function over HTTP/3（强制 QUIC，包内不含数据库密码）
-  const licenseCache = new LicenseCache(join(dataDir, 'license-cache.json'))
-  const licenseChecker: LicenseChecker = new LicenseClient({
-    endpoint: DEFAULT_LICENSE_ENDPOINT,
-    publicKeyBase64: LICENSE_PUBLIC_KEY_BASE64,
-    cache: licenseCache,
-    // 必须用 Electron 的网络栈：才能使用 HTTP/3（QUIC）
-    fetchImpl: (input, init) => net.fetch(input as string, init)
-  })
-  const license = new LicenseService(licenseChecker, accounts, licenseCache, 'http')
-  console.log('[授权] 校验通道：Edge Function（HTTP/3 强制 QUIC）')
-  // 请求/响应报文脱敏留档（单独目录，保留 7 天）
-  const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
-  setHttpArchiveSink((entry) => httpArchive.append(entry))
-  registerAccountIpc(accounts, getBaseUrl, dataDir, runtime, license)
-  registerLogsIpc(logStore)
-  registerLicenseIpc(license)
-  // 授权服务连通性探测：启动时一次，之后每 30 秒一次；结果推给界面
-  const pushLicenseStatus = (): void => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send(LICENSE_STATE_CHANNEL, license.statusInfo())
-    }
-  }
-  const pingLicense = async (): Promise<void> => {
-    await license.ping()
-    pushLicenseStatus()
-  }
-  void pingLicense()
-  // 启动时做一次授权校验（刷新状态栏「最近校验」），之后每 6 小时一次
-  const runLicenseCheck = async (): Promise<void> => {
-    try {
-      await license.checkAll()
-    } catch {
-      // 校验失败不阻断启动，状态栏会显示失败原因
-    }
-    pushLicenseStatus()
-  }
-  const licenseCheckTimer = setInterval(() => void runLicenseCheck(), 6 * 60 * 60 * 1000)
-  licenseCheckTimer.unref?.()
-  const licensePingTimer = setInterval(() => {
-    void pingLicense()
-  }, 30_000)
-  licensePingTimer.unref?.()
-
-  // 平台连通性：只做 TCP 建连测速，不调用任何业务接口
-  const platformHealth = new PlatformHealth({
-    probe: (host, port) => tcpPing(host, port),
-    getBaseUrl
-  })
-  registerPlatformIpc(platformHealth)
-  const pushPlatformStatus = (): void => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send(PLATFORM_STATE_CHANNEL, platformHealth.statusInfo())
-    }
-  }
-  const pingPlatform = async (): Promise<void> => {
-    await platformHealth.ping()
-    pushPlatformStatus()
-  }
-  const platformPingTimer = setInterval(() => {
-    void pingPlatform()
-  }, 30_000)
-  platformPingTimer.unref?.()
-
-  /** 用第一个启用账号建一个已登录客户端；设置页读取题库/试卷共用。 */
-  const loginFirstAccount = async (): Promise<{
-    client: PlatformClient
-    accountName: string
-  }> => {
-    const baseUrl = getBaseUrl()
-    if (!baseUrl) {
-      throw new Error('未配置平台地址')
-    }
-
-    const [account] = accounts.enabledCredentials()
-    if (!account) {
-      throw new Error('没有启用的账号')
-    }
-
-    const client = new PlatformClient({
-      baseUrl,
-      idCard: account.idCard,
-      password: account.password
+    app.on('browser-window-created', (_, window) => {
+      optimizer.watchWindowShortcuts(window)
     })
-    const { login } = await client.login()
-    return {
-      client,
-      accountName: login.userName || account.name || account.idCard.slice(-4)
-    }
-  }
 
-  /** 读取可考卷；传题库 ID 时按该题库查，不传则用平台当前题库。 */
-  const readPaperPreset = async (bankId?: string): Promise<PaperPresetInfoDto> => {
-    const { client, accountName } = await loginFirstAccount()
-    const papers = await client.getPapers(bankId)
-    return {
-      accountName,
-      bankName: client.getBankName(),
-      papers
+    if (is.dev) {
+      loadDevEnv()
     }
-  }
-
-  /** 题库链路读取：每步按需登录，返回结构与平台一致。 */
-  const bankReader: BankReader = {
-    units: async () => {
-      const { client, accountName } = await loginFirstAccount()
-      const units = await client.getExamUnits()
-      const current = await client.getCurrentExamBank()
-      return {
-        accountName,
-        currentBankId: client.getExamTypeId(),
-        currentBankName: current.name || client.getBankName(),
-        units
+    const dataDir = resolveDataDir()
+    const accounts = new AccountStore(join(dataDir, 'accounts.json'), createSafeCipher())
+    const runtime = new RuntimeRegistry()
+    const settings = new SettingsStore(join(dataDir, 'settings.json'))
+    settingsRef = settings
+    /** 当前生效的平台地址：设置里保存的优先，其次环境变量（开发用）。 */
+    const getBaseUrl = (): string =>
+      settings.get().baseUrl || (process.env.PRIMELEARN_BASE_URL?.trim() ?? '')
+    const logStore = new RunLogStore(join(dataDir, 'logs'))
+    // 授权校验：Edge Function over HTTP/3（强制 QUIC，包内不含数据库密码）
+    const licenseCache = new LicenseCache(join(dataDir, 'license-cache.json'))
+    const licenseChecker: LicenseChecker = new LicenseClient({
+      endpoint: DEFAULT_LICENSE_ENDPOINT,
+      publicKeyBase64: LICENSE_PUBLIC_KEY_BASE64,
+      cache: licenseCache,
+      // 必须用 Electron 的网络栈：才能使用 HTTP/3（QUIC）
+      fetchImpl: (input, init) => net.fetch(input as string, init)
+    })
+    const license = new LicenseService(licenseChecker, accounts, licenseCache, 'http')
+    console.log('[授权] 校验通道：Edge Function（HTTP/3 强制 QUIC）')
+    // 请求/响应报文脱敏留档（单独目录，保留 7 天）
+    const httpArchive = new HttpArchiveStore(join(dataDir, 'http-archive'))
+    setHttpArchiveSink((entry) => httpArchive.append(entry))
+    registerAccountIpc(accounts, getBaseUrl, dataDir, runtime, license)
+    registerLogsIpc(logStore)
+    registerLicenseIpc(license)
+    // 授权服务连通性探测：启动时一次，之后每 30 秒一次；结果推给界面
+    const pushLicenseStatus = (): void => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(LICENSE_STATE_CHANNEL, license.statusInfo())
       }
-    },
-    styles: async (unitId) => {
-      const { client } = await loginFirstAccount()
-      return client.getExamStyles(unitId)
-    },
-    years: async (_unitId, styleId, departmentId) => {
-      const { client } = await loginFirstAccount()
-      const units = await client.getExamUnits()
-      const unitIds = units.map((unit) => unit.unitId).join(',')
-      return client.getExamYears(unitIds, styleId, departmentId)
-    },
-    banks: async (_unitId, styleId, year, departmentId) => {
-      const { client } = await loginFirstAccount()
-      const units = await client.getExamUnits()
-      const unitIds = units.map((unit) => unit.unitId).join(',')
-      return client.getExamBanks(unitIds, styleId, year, departmentId)
     }
-  }
+    const pingLicense = async (): Promise<void> => {
+      await license.ping()
+      pushLicenseStatus()
+    }
+    void pingLicense()
+    // 启动时做一次授权校验（刷新状态栏「最近校验」），之后每 6 小时一次
+    const runLicenseCheck = async (): Promise<void> => {
+      try {
+        await license.checkAll()
+      } catch {
+        // 校验失败不阻断启动，状态栏会显示失败原因
+      }
+      pushLicenseStatus()
+    }
+    const licenseCheckTimer = setInterval(() => void runLicenseCheck(), 6 * 60 * 60 * 1000)
+    licenseCheckTimer.unref?.()
+    const licensePingTimer = setInterval(() => {
+      void pingLicense()
+    }, 30_000)
+    licensePingTimer.unref?.()
 
-  /** 阅读预设读取：一级分类 / 子分类 / 文章，均复用第一个启用账号登录。 */
-  const readingReader: ReadingReader = {
-    categories: async () => {
+    // 平台连通性：只做 TCP 建连测速，不调用任何业务接口
+    const platformHealth = new PlatformHealth({
+      probe: (host, port) => tcpPing(host, port),
+      getBaseUrl
+    })
+    registerPlatformIpc(platformHealth)
+    const pushPlatformStatus = (): void => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(PLATFORM_STATE_CHANNEL, platformHealth.statusInfo())
+      }
+    }
+    const pingPlatform = async (): Promise<void> => {
+      await platformHealth.ping()
+      pushPlatformStatus()
+    }
+    const platformPingTimer = setInterval(() => {
+      void pingPlatform()
+    }, 30_000)
+    platformPingTimer.unref?.()
+
+    /** 用第一个启用账号建一个已登录客户端；设置页读取题库/试卷共用。 */
+    const loginFirstAccount = async (): Promise<{
+      client: PlatformClient
+      accountName: string
+    }> => {
+      const baseUrl = getBaseUrl()
+      if (!baseUrl) {
+        throw new Error('未配置平台地址')
+      }
+
+      const [account] = accounts.enabledCredentials()
+      if (!account) {
+        throw new Error('没有启用的账号')
+      }
+
+      const client = new PlatformClient({
+        baseUrl,
+        idCard: account.idCard,
+        password: account.password
+      })
+      const { login } = await client.login()
+      return {
+        client,
+        accountName: login.userName || account.name || account.idCard.slice(-4)
+      }
+    }
+
+    /** 读取可考卷；传题库 ID 时按该题库查，不传则用平台当前题库。 */
+    const readPaperPreset = async (bankId?: string): Promise<PaperPresetInfoDto> => {
       const { client, accountName } = await loginFirstAccount()
-      const categories = await client.getKnowledgeTopCategories()
+      const papers = await client.getPapers(bankId)
       return {
         accountName,
-        categories: categories.map((category) => ({
+        bankName: client.getBankName(),
+        papers
+      }
+    }
+
+    /** 题库链路读取：每步按需登录，返回结构与平台一致。 */
+    const bankReader: BankReader = {
+      units: async () => {
+        const { client, accountName } = await loginFirstAccount()
+        const units = await client.getExamUnits()
+        const current = await client.getCurrentExamBank()
+        return {
+          accountName,
+          currentBankId: client.getExamTypeId(),
+          currentBankName: current.name || client.getBankName(),
+          units
+        }
+      },
+      styles: async (unitId) => {
+        const { client } = await loginFirstAccount()
+        return client.getExamStyles(unitId)
+      },
+      years: async (_unitId, styleId, departmentId) => {
+        const { client } = await loginFirstAccount()
+        const units = await client.getExamUnits()
+        const unitIds = units.map((unit) => unit.unitId).join(',')
+        return client.getExamYears(unitIds, styleId, departmentId)
+      },
+      banks: async (_unitId, styleId, year, departmentId) => {
+        const { client } = await loginFirstAccount()
+        const units = await client.getExamUnits()
+        const unitIds = units.map((unit) => unit.unitId).join(',')
+        return client.getExamBanks(unitIds, styleId, year, departmentId)
+      }
+    }
+
+    /** 阅读预设读取：一级分类 / 子分类 / 文章，均复用第一个启用账号登录。 */
+    const readingReader: ReadingReader = {
+      categories: async () => {
+        const { client, accountName } = await loginFirstAccount()
+        const categories = await client.getKnowledgeTopCategories()
+        return {
+          accountName,
+          categories: categories.map((category) => ({
+            knowledgeTypeId: category.knowledgeTypeId,
+            name: category.typeName,
+            departmentId: category.departmentId
+          }))
+        }
+      },
+      children: async (categoryId, departmentId) => {
+        const { client } = await loginFirstAccount()
+        const list = await client.getKnowledgeChildren({
+          knowledgeTypeId: categoryId,
+          typeName: '',
+          departmentId
+        })
+        return list.map((category) => ({
           knowledgeTypeId: category.knowledgeTypeId,
           name: category.typeName,
           departmentId: category.departmentId
         }))
-      }
-    },
-    children: async (categoryId, departmentId) => {
-      const { client } = await loginFirstAccount()
-      const list = await client.getKnowledgeChildren({
-        knowledgeTypeId: categoryId,
-        typeName: '',
-        departmentId
-      })
-      return list.map((category) => ({
-        knowledgeTypeId: category.knowledgeTypeId,
-        name: category.typeName,
-        departmentId: category.departmentId
-      }))
-    },
-    articles: async (categoryId) => {
-      const { client, accountName } = await loginFirstAccount()
-      const articles = await client.getKnowledgeArticles({
-        knowledgeTypeId: categoryId,
-        typeName: '',
-        departmentId: ''
-      })
-      return {
-        accountName,
-        articles: articles.map((article) => ({
-          knowledgeSubjectId: article.knowledgeSubjectId,
-          title: article.title,
-          style: article.style,
-          createTime: article.createTime
-        }))
+      },
+      articles: async (categoryId) => {
+        const { client, accountName } = await loginFirstAccount()
+        const articles = await client.getKnowledgeArticles({
+          knowledgeTypeId: categoryId,
+          typeName: '',
+          departmentId: ''
+        })
+        return {
+          accountName,
+          articles: articles.map((article) => ({
+            knowledgeSubjectId: article.knowledgeSubjectId,
+            title: article.title,
+            style: article.style,
+            createTime: article.createTime
+          }))
+        }
       }
     }
-  }
 
-  mainWindow = createWindow()
-  console.log(`[启动] 窗口创建完成（${Date.now() - startupStartedAt} ms），后台任务随后执行`)
-  // 窗口优先：显示后再做磁盘清理与网络探测，避免首次启动被拖慢
-  logStore.prune(settings.get().logRetentionDays)
-  httpArchive.prune(7)
-  void pingLicense()
-  void runLicenseCheck()
-  void pingPlatform()
-  scheduler = createDailyScheduler(
-    mainWindow,
-    accounts,
-    getBaseUrl,
-    dataDir,
-    runtime,
-    settings,
-    logStore,
-    license
-  )
-  registerSettingsIpc(
-    settings,
-    () => scheduler,
-    readPaperPreset,
-    bankReader,
-    readingReader,
-    logStore,
-    join(dataDir, 'logs'),
-    { getBaseUrl }
-  )
-  createTray()
+    mainWindow = createWindow()
+    console.log(`[启动] 窗口创建完成（${Date.now() - startupStartedAt} ms），后台任务随后执行`)
+    // 窗口优先：显示后再做磁盘清理与网络探测，避免首次启动被拖慢
+    logStore.prune(settings.get().logRetentionDays)
+    httpArchive.prune(7)
+    void pingLicense()
+    void runLicenseCheck()
+    void pingPlatform()
+    scheduler = createDailyScheduler(
+      mainWindow,
+      accounts,
+      getBaseUrl,
+      dataDir,
+      runtime,
+      settings,
+      logStore,
+      license
+    )
+    registerSettingsIpc(
+      settings,
+      () => scheduler,
+      readPaperPreset,
+      bankReader,
+      readingReader,
+      logStore,
+      join(dataDir, 'logs'),
+      { getBaseUrl }
+    )
+    createTray()
 
-  app.on('activate', function () {
-    showMainWindow()
+    app.on('activate', function () {
+      showMainWindow()
+    })
   })
-})
+  .catch((error) => {
+    console.error('[启动] 初始化失败', error)
+    app.quit()
+  })
 
 app.on('before-quit', () => {
   markQuitting()

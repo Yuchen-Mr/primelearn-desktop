@@ -320,12 +320,9 @@ export interface AccountApi {
   add(input: AddAccountInput): Promise<IpcResult<AccountDto>>
   setEnabled(id: string, enabled: boolean): Promise<IpcResult<AccountDto>>
   remove(id: string): Promise<IpcResult<{ removed: boolean }>>
-  updatePassword(id: string, password: string): Promise<IpcResult<AccountDto>>
   verify(id: string): Promise<IpcResult<AccountVerifyResult>>
   progress(): Promise<IpcResult<AccountProgressDto[]>>
   runtime(): Promise<IpcResult<AccountRuntimeDto[]>>
-  /** 实时校验单个账号的授权。 */
-  license(id: string): Promise<IpcResult<AccountLicenseDto>>
 }
 
 export const ACCOUNT_CHANNELS = {
@@ -333,11 +330,9 @@ export const ACCOUNT_CHANNELS = {
   add: 'accounts:add',
   setEnabled: 'accounts:setEnabled',
   remove: 'accounts:remove',
-  updatePassword: 'accounts:updatePassword',
   verify: 'accounts:verify',
   progress: 'accounts:progress',
-  runtime: 'accounts:runtime',
-  license: 'accounts:license'
+  runtime: 'accounts:runtime'
 } as const
 
 /** 授权服务状态；显示在底部状态栏。 */

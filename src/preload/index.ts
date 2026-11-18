@@ -1,5 +1,4 @@
 ﻿import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
 import {
   ACCOUNT_CHANNELS,
   LICENSE_CHANNELS,
@@ -38,12 +37,9 @@ const accounts: AccountApi = {
   setEnabled: (id: string, enabled: boolean) =>
     ipcRenderer.invoke(ACCOUNT_CHANNELS.setEnabled, id, enabled),
   remove: (id: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.remove, id),
-  updatePassword: (id: string, password: string) =>
-    ipcRenderer.invoke(ACCOUNT_CHANNELS.updatePassword, id, password),
   verify: (id: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.verify, id),
   progress: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.progress),
-  runtime: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.runtime),
-  license: (id: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.license, id)
+  runtime: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.runtime)
 }
 
 const settings: SettingsApi = {
@@ -169,16 +165,14 @@ const api = {
 // Use `contextBridge` APIs to expose Electron APIs to
 // renderer only if context isolation is enabled, otherwise
 // just add to the DOM global.
+// 只暴露白名单 API；不再暴露 @electron-toolkit 的通用 electronAPI（含原始 ipcRenderer）。
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
     console.error(error)
   }
 } else {
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
   // @ts-ignore (define in dts)
   window.api = api
 }

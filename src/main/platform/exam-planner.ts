@@ -188,7 +188,6 @@ export function planExamRound(
     answered < config.checkinRequiredQuestions
       ? ceilDiv(config.checkinRequiredQuestions - answered, perSessionQuestions)
       : 0
-  const questionGap = Math.max(0, config.requiredQuestions - answered)
   const studyGap =
     study && study.curAccumulate < study.maxAccumulate
       ? Math.max(0, config.requiredStudySeconds - Math.max(0, todayStudySeconds))
@@ -202,15 +201,8 @@ export function planExamRound(
   // 非积分缺口：手机练习题数、签到题数、练习时长。
   // 平台统计「已答」时包含模拟考试答题，因此两类考试都能补。
   const exerciseSessions = ceilDiv(exercisesQuestionGap, perSessionQuestions)
-  const questionSessions = ceilDiv(questionGap, perSessionQuestions)
   const timeSessions = studyGap > 0 ? ceilDiv(studyGap, config.maxHoldSeconds) : 0
-  const requiredSessions = Math.max(
-    pointSessions,
-    exerciseSessions,
-    signinSessions,
-    questionSessions,
-    timeSessions
-  )
+  const requiredSessions = Math.max(pointSessions, exerciseSessions, signinSessions, timeSessions)
   const total = Math.min(
     config.maxSessions,
     Math.max(requiredSessions, Math.max(0, forcedSessions))
@@ -247,18 +239,6 @@ export function planExamRound(
     }
   }
 
-  while (types.length < total) {
-    const mockCount = types.filter((type) => type === 1).length
-    const mobileCount = types.length - mockCount
-    if (mockGap > 0 && mobileGap > 0) {
-      types.push(mockCount <= mobileCount ? 1 : 2)
-    } else if (mockGap > 0) {
-      types.push(1)
-    } else {
-      types.push(2)
-    }
-  }
-
   const sessions: PlannedExamSession[] = []
   let mockIndex = 0
   let mobileIndex = 0
@@ -288,7 +268,8 @@ export function planExamRound(
     mobileGap,
     exercisesGap,
     exercisesQuestionGap,
-    questionGap,
+    // 已废弃：题数目标不再按 requiredQuestions 计算，恒为 0
+    questionGap: 0,
     studyGap,
     requiredSessions,
     partial

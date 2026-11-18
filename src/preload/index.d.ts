@@ -1,5 +1,4 @@
-﻿import { ElectronAPI } from '@electron-toolkit/preload'
-import type {
+﻿import type {
   AccountApi,
   AccountRuntimeDto,
   DailyLogDto,
@@ -15,7 +14,6 @@ import type {
 
 declare global {
   interface Window {
-    electron: ElectronAPI
     api: {
       accounts: AccountApi
       settings: SettingsApi

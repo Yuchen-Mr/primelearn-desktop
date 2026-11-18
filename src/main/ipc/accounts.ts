@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import {
   ACCOUNT_CHANNELS,
   type AccountDto,
-  type AccountLicenseDto,
   type AccountProgressDto,
   type AccountRuntimeDto,
   type AccountVerifyResult,
@@ -99,24 +98,6 @@ export function registerAccountIpc(
     success(accounts.list().map((account) => ({ ...account, license: license.cached(account.id) })))
   )
 
-  ipcMain.handle(
-    ACCOUNT_CHANNELS.license,
-    async (_event, id: unknown): Promise<IpcResult<AccountLicenseDto>> => {
-      if (typeof id !== 'string') {
-        return failure('INVALID_INPUT', '参数不正确')
-      }
-
-      const verdict = await license.check(id)
-      return success({
-        status: verdict.status,
-        expiresAt: verdict.expiresAt,
-        verifiedAt: verdict.verifiedAt,
-        offline: verdict.offline,
-        message: verdict.message
-      })
-    }
-  )
-
   ipcMain.handle(ACCOUNT_CHANNELS.progress, () => success(readProgress(accounts, dataDir)))
 
   ipcMain.handle(ACCOUNT_CHANNELS.runtime, (): IpcResult<AccountRuntimeDto[]> =>
@@ -198,22 +179,6 @@ export function registerAccountIpc(
       }
 
       return success({ removed: accounts.remove(id) })
-    }
-  )
-
-  ipcMain.handle(
-    ACCOUNT_CHANNELS.updatePassword,
-    (_event, id: unknown, password: unknown): IpcResult<AccountDto> => {
-      if (typeof id !== 'string' || typeof password !== 'string' || !password) {
-        return failure('INVALID_INPUT', '参数不正确')
-      }
-
-      try {
-        const updated = accounts.updatePassword(id, password)
-        return updated ? success(updated) : failure('NOT_FOUND', '账号不存在')
-      } catch (error) {
-        return failure('STORE_ERROR', describe(error))
-      }
     }
   )
 

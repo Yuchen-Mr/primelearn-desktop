@@ -167,4 +167,3 @@ export interface ExamRunResult {
 }
 
 /** 兼容旧命名。 */
-export type MockExamRunResult = ExamRunResult
