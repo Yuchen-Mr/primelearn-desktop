@@ -19,7 +19,28 @@ const emit = defineEmits<{
 }>()
 
 /** 授权异常时在账号名后显示小标签；正常授权不打扰。 */
+const licenseTagCache = new WeakMap<AccountDto, { text: string; cls: string } | null>()
 function licenseTag(account: AccountDto): { text: string; cls: string } | null {
+  if (licenseTagCache.has(account)) {
+    return licenseTagCache.get(account) ?? null
+  }
+  const result = computeLicenseTag(account)
+  licenseTagCache.set(account, result)
+  return result
+}
+
+const progressCache = new WeakMap<AccountRow, ReturnType<typeof computeProgressOf>>()
+function progressOf(row: AccountRow): ReturnType<typeof computeProgressOf> {
+  const cached = progressCache.get(row)
+  if (cached) {
+    return cached
+  }
+  const result = computeProgressOf(row)
+  progressCache.set(row, result)
+  return result
+}
+
+function computeLicenseTag(account: AccountDto): { text: string; cls: string } | null {
   const license = account.license
   if (!license) {
     return null
@@ -47,7 +68,7 @@ function initial(row: AccountRow): string {
 }
 
 /** 任务完成度：value 形如 "4/4"，相等即完成。 */
-function progressOf(row: AccountRow): {
+function computeProgressOf(row: AccountRow): {
   done: number
   total: number
   percent: number

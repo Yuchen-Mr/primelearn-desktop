@@ -35,7 +35,7 @@ function stubAccounts(
       const found = items.find((item) => item.id === id)
       return found ? { idCard: found.idCard, password: 'x' } : null
     }
-  } as unknown as AccountStore
+  } as never
 }
 
 function stubClient(
@@ -52,7 +52,7 @@ function stubClient(
         message: '已授权'
       }
     }
-  } as unknown as LicenseChecker
+  } as never
 }
 
 test('缓存以平台 userId 为键，与账号 id 无关', async () => {

@@ -32,8 +32,5 @@ test('normalize 收敛日志保留天数与通知开关', () => {
   assert.equal(normalizeExamSettings({ logRetentionDays: 999 }).logRetentionDays, 90)
   assert.equal(normalizeExamSettings({ logRetentionDays: 30 }).logRetentionDays, 30)
   assert.equal(normalizeExamSettings({ notifyOnFailure: false }).notifyOnFailure, false)
-  assert.equal(
-    normalizeExamSettings({ notifyOnFailure: 'no' as unknown as boolean }).notifyOnFailure,
-    true
-  )
+  assert.equal(normalizeExamSettings({ notifyOnFailure: 'no' as never }).notifyOnFailure, true)
 })

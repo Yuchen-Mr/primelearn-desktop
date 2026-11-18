@@ -51,7 +51,9 @@ export class DailyScheduler {
     this.stopped = false
     this.lastDateKey = this.currentDateKey()
     this.emitState()
-    void this.catchUp()
+    this.catchUp().catch((error) =>
+      this.log(`启动补跑失败：${error instanceof Error ? error.message : String(error)}`)
+    )
   }
 
   stop(): void {
@@ -115,7 +117,11 @@ export class DailyScheduler {
     }
 
     this.timer = setTimeout(() => {
-      void this.tick().finally(() => this.scheduleNext())
+      this.tick()
+        .catch((error) =>
+          this.log(`扫描失败：${error instanceof Error ? error.message : String(error)}`)
+        )
+        .finally(() => this.scheduleNext())
     }, delayMs)
   }
 

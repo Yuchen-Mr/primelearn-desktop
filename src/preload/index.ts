@@ -1,6 +1,7 @@
 ﻿import { contextBridge, ipcRenderer } from 'electron'
 import {
   ACCOUNT_CHANNELS,
+  DAILY_EVENT_CHANNEL,
   LICENSE_CHANNELS,
   LICENSE_STATE_CHANNEL,
   PLATFORM_CHANNELS,
@@ -113,9 +114,9 @@ const api = {
       callback(entry)
     }
 
-    ipcRenderer.on('daily:event', listener)
+    ipcRenderer.on(DAILY_EVENT_CHANNEL, listener)
     return () => {
-      ipcRenderer.removeListener('daily:event', listener)
+      ipcRenderer.removeListener(DAILY_EVENT_CHANNEL, listener)
     }
   },
   /** 订阅单账号运行状态；返回取消订阅函数。 */
@@ -173,6 +174,5 @@ if (process.contextIsolated) {
     console.error(error)
   }
 } else {
-  // @ts-ignore (define in dts)
-  window.api = api
+  Object.assign(window, { api })
 }

@@ -19,7 +19,18 @@ const labelOf = computed<Record<string, string>>(() => {
 })
 
 /** 任务状态：ok=完成，warn/run=进行中，其余待执行。 */
+const taskStateCache = new WeakMap<TaskCell, 'done' | 'active' | 'pending'>()
 function taskState(cell: TaskCell): 'done' | 'active' | 'pending' {
+  const cached = taskStateCache.get(cell)
+  if (cached) {
+    return cached
+  }
+  const result = computeTaskState(cell)
+  taskStateCache.set(cell, result)
+  return result
+}
+
+function computeTaskState(cell: TaskCell): 'done' | 'active' | 'pending' {
   if (cell.cls.includes('ok')) {
     return 'done'
   }

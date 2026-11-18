@@ -628,7 +628,8 @@ export class ExamRunner {
               `【考试】提示：平台存在 ${unfinished} 场未完成考试（${item.type === 1 ? '模拟考试' : '手机考试'}），本轮仍按计划开考`
             )
           }
-        } catch {
+        } catch (error) {
+          console.warn('[忽略异常]', error)
           // 守卫失败不阻塞开考
         }
 
@@ -909,7 +910,8 @@ export class ExamRunner {
         if (hit && (hit.endTime ?? '').trim().length > 0) {
           return true
         }
-      } catch {
+      } catch (error) {
+        console.warn('[忽略异常]', error)
         // 读取失败按未确认处理，继续重试
       }
       if (attempt === 0) {
@@ -993,7 +995,8 @@ export class ExamRunner {
             message: '已结算（复核命中）'
           }
         }
-      } catch {
+      } catch (error) {
+        console.warn('[忽略异常]', error)
         // 读取失败不阻塞结算
       }
 
@@ -1043,7 +1046,8 @@ export class ExamRunner {
       points = rows
         .filter((r) => r.examDetailId.toLowerCase() === session.ksmxid.toLowerCase())
         .reduce((sum, r) => sum + r.accumulate, 0)
-    } catch {
+    } catch (error) {
+      console.warn('[忽略异常]', error)
       // 流水不可用时由 Mark 兜底
     }
 
@@ -1052,7 +1056,8 @@ export class ExamRunner {
       const list = await this.client.getAchievements(session.type === 2 ? '手机自测' : '手机模拟')
       const hit = list.find((x) => x.examDetailId.toLowerCase() === session.ksmxid.toLowerCase())
       mark = hit?.mark ?? 0
-    } catch {
+    } catch (error) {
+      console.warn('[忽略异常]', error)
       // 成绩不可用时保持 0
     }
 
@@ -1062,7 +1067,8 @@ export class ExamRunner {
       const criterion = session.type === 1 ? 'MockExam' : 'MobileExam'
       const item = board.items.find((i) => i.criterion === criterion)
       saturated = !!item && item.curAccumulate >= item.maxAccumulate
-    } catch {
+    } catch (error) {
+      console.warn('[忽略异常]', error)
       // 任务板不可用时按未封顶处理
     }
 
@@ -1123,7 +1129,8 @@ export class ExamRunner {
     try {
       const stat = await this.client.getStudyTimeStat()
       return stat.todaySeconds
-    } catch {
+    } catch (error) {
+      console.warn('[忽略异常]', error)
       return null
     }
   }

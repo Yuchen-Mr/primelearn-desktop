@@ -33,7 +33,7 @@ test('summarizeBoard：连续第 2 天已签到，应得/已到账 44，待补 0
     should: 44,
     received: 44,
     gap: 0,
-    gapAccounts: 0,
+    hasGap: 0,
     pendingTasks: 0
   })
 })

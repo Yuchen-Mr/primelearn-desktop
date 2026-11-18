@@ -71,6 +71,7 @@ let unsubscribeScheduler: (() => void) | undefined
 let unsubscribeLicense: (() => void) | undefined
 let unsubscribePlatform: (() => void) | undefined
 let ticker: number | undefined
+let globalClickHandler: (() => void) | null = null
 
 const selected = computed(
   () => accounts.value.find((account) => account.id === selectedId.value) ?? null
@@ -295,7 +296,7 @@ const planMore = computed(() => Math.max(0, allPlanRows.value.length - planRows.
 const boardSummary = computed<BoardSummary>(() => {
   let should = 0
   let received = 0
-  let gapAccounts = 0
+  let hasGap = 0
 
   for (const account of accounts.value) {
     if (!account.enabled) {
@@ -304,7 +305,7 @@ const boardSummary = computed<BoardSummary>(() => {
 
     const items = progressByAccount.value.get(account.id)
     if (!items) {
-      gapAccounts += 1
+      hasGap += 1
       continue
     }
 
@@ -313,11 +314,11 @@ const boardSummary = computed<BoardSummary>(() => {
     should += total
     received += accumulated
     if (accumulated < total) {
-      gapAccounts += 1
+      hasGap += 1
     }
   }
 
-  return { should, received, gap: Math.max(0, should - received), gapAccounts }
+  return { should, received, gap: Math.max(0, should - received), hasGap }
 })
 
 /** 选中账号的对账数据（随账号切换）。
@@ -329,7 +330,7 @@ const boardSummary = computed<BoardSummary>(() => {
 const selectedBoard = computed<BoardSummary>(() => {
   const items = selected.value ? progressByAccount.value.get(selected.value.id) : undefined
   if (!items) {
-    return { should: 0, received: 0, gap: 0, gapAccounts: 0, pendingTasks: 0, hasData: false }
+    return { should: 0, received: 0, gap: 0, hasGap: 0, pendingTasks: 0, hasData: false }
   }
 
   return {
@@ -816,6 +817,9 @@ onMounted(async () => {
     schedulerState.value = status
   })
   let tickCount = 0
+  globalClickHandler = (): void => {
+    contextMenu.visible = false
+  }
   ticker = window.setInterval(() => {
     now.value = Date.now()
     // 运行中每 5 秒拉一次进度，避免个别阶段（如签到）没有日志事件导致界面滞后
@@ -824,9 +828,7 @@ onMounted(async () => {
       void refresh()
     }
   }, 1000)
-  window.addEventListener('click', () => {
-    contextMenu.visible = false
-  })
+  window.addEventListener('click', globalClickHandler)
 })
 
 onBeforeUnmount(() => {
@@ -837,6 +839,10 @@ onBeforeUnmount(() => {
   unsubscribePlatform?.()
   if (ticker !== undefined) {
     window.clearInterval(ticker)
+  }
+  if (globalClickHandler) {
+    window.removeEventListener('click', globalClickHandler)
+    globalClickHandler = null
   }
 })
 </script>

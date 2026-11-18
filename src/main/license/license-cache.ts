@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { LicenseStatus } from './license-signature'
 
@@ -69,6 +69,8 @@ export class LicenseCache implements LicenseCacheLike {
 
   private write(file: CacheFile): void {
     mkdirSync(dirname(this.filePath), { recursive: true })
-    writeFileSync(this.filePath, JSON.stringify(file, null, 2), 'utf8')
+    const temporaryPath = `${this.filePath}.tmp`
+    writeFileSync(temporaryPath, JSON.stringify(file, null, 2), 'utf8')
+    renameSync(temporaryPath, this.filePath)
   }
 }

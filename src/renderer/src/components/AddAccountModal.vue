@@ -12,7 +12,7 @@ const form = reactive({ idCard: '', password: '' })
 const showPassword = ref(false)
 const touched = reactive({ idCard: false, password: false })
 
-/** 三步：1 填写 → 2 校验（授权 + 平台登录）→ 3 完成。 */
+/** 两步：1 填写 → 2 校验（授权 + 平台登录）；成功后弹窗关闭。 */
 const step = computed(() => (props.saving ? 2 : 1))
 
 const idCardError = computed(() => {
@@ -88,10 +88,6 @@ function focusField(id: string): void {
           <li class="step-line" aria-hidden="true"></li>
           <li class="step-item" :class="{ active: step === 2 }">
             <span class="step-dot">2</span>授权与登录校验
-          </li>
-          <li class="step-line" aria-hidden="true"></li>
-          <li class="step-item" :class="{ pending: step < 3 }">
-            <span class="step-dot">3</span>保存
           </li>
         </ol>
 

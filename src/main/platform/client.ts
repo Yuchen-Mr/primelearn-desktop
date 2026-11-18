@@ -854,7 +854,8 @@ export class PlatformClient {
         elapsed += step
         try {
           await this.heartbeatExam(ksmxid, options.type)
-        } catch {
+        } catch (error) {
+          console.warn('[忽略异常]', error)
           // 心跳失败不中断挂机，由上层决定是否放弃
         }
       }
@@ -886,7 +887,8 @@ export class PlatformClient {
         achievement =
           achievements.find((item) => item.examDetailId.toLowerCase() === ksmxid.toLowerCase()) ??
           null
-      } catch {
+      } catch (error) {
+        console.warn('[忽略异常]', error)
         // 学习统计读取失败不影响流水核验。
       }
 
@@ -895,13 +897,15 @@ export class PlatformClient {
         points = records
           .filter((item) => item.examDetailId.toLowerCase() === ksmxid.toLowerCase())
           .reduce((sum, item) => sum + item.accumulate, 0)
-      } catch {
+      } catch (error) {
+        console.warn('[忽略异常]', error)
         // 积分流水读取失败时保留上一次结果。
       }
 
       try {
         board = await this.getTaskBoard()
-      } catch {
+      } catch (error) {
+        console.warn('[忽略异常]', error)
         // 任务板读取失败时保留上一次快照。
       }
 

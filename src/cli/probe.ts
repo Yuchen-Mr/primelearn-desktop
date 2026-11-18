@@ -241,7 +241,8 @@ async function dumpCourseware(client: PlatformClient): Promise<void> {
       if (children.length > 0) {
         targets = children.slice(0, 3)
       }
-    } catch {
+    } catch (error) {
+      console.warn('[忽略异常]', error)
       // 读取子分类失败则用一级分类
     }
 
@@ -249,7 +250,8 @@ async function dumpCourseware(client: PlatformClient): Promise<void> {
       let items: Awaited<ReturnType<PlatformClient['getCoursewareList']>>
       try {
         items = await client.getCoursewareList(target)
-      } catch {
+      } catch (error) {
+        console.warn('[忽略异常]', error)
         continue
       }
       console.log(`\n分类：${target.name || target.id}（${target.id}）课件数：${items.length}`)
@@ -291,7 +293,8 @@ async function dumpCourseware(client: PlatformClient): Promise<void> {
             }
           }
           console.log(`  课件：${item.name || item.id}（${item.id}）章节数：${records.length}`)
-        } catch {
+        } catch (error) {
+          console.warn('[忽略异常]', error)
           console.log(`  课件：${item.name || item.id} 原始响应无法解析`)
         }
       }
@@ -350,7 +353,8 @@ async function dumpBanks(client: PlatformClient): Promise<void> {
       sample = records[0]
       keys = Array.from(new Set(records.flatMap((record) => Object.keys(record))))
     }
-  } catch {
+  } catch (error) {
+    console.warn('[忽略异常]', error)
     // ignore
   }
   console.log(`年份「${year.name}」题库：${count} 个`)
@@ -372,7 +376,8 @@ async function dumpArticles(client: PlatformClient): Promise<void> {
       if (children.length > 0) {
         targets = children.slice(0, 3)
       }
-    } catch {
+    } catch (error) {
+      console.warn('[忽略异常]', error)
       // 子分类读取失败则直接用一级分类
     }
 
@@ -395,7 +400,8 @@ async function dumpArticles(client: PlatformClient): Promise<void> {
             }
           }
         }
-      } catch {
+      } catch (error) {
+        console.warn('[忽略异常]', error)
         // 非标准 JSON 时只打印原文
       }
 
@@ -456,7 +462,8 @@ function formatDuration(seconds: number): string {
 async function readTodayStudySeconds(client: PlatformClient): Promise<number | null> {
   try {
     return (await client.getStudyTimeStat()).todaySeconds
-  } catch {
+  } catch (error) {
+    console.warn('[忽略异常]', error)
     return null
   }
 }

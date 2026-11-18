@@ -361,6 +361,9 @@ export const LICENSE_CHANNELS = {
 export const LICENSE_STATE_CHANNEL = 'license:state'
 
 /** 主进程推送的单账号运行状态事件。 */
+/** 每日调度事件推送通道。 */
+export const DAILY_EVENT_CHANNEL = 'daily:event'
+
 export const RUNTIME_CHANNEL = 'daily:runtime'
 
 export const SETTINGS_CHANNELS = {

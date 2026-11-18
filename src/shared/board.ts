@@ -12,7 +12,7 @@ export interface BoardSummary {
   should: number
   received: number
   gap: number
-  gapAccounts: number
+  hasGap: number
   pendingTasks: number
 }
 
@@ -53,7 +53,7 @@ export function summarizeBoard(input: BoardSummaryInput): BoardSummary {
   const pendingTasks = tasks.filter((item) => !isTaskComplete(item)).length
   const gap = Math.max(0, should - received)
 
-  return { should, received, gap, gapAccounts: gap > 0 ? 1 : 0, pendingTasks }
+  return { should, received, gap, hasGap: gap > 0 ? 1 : 0, pendingTasks }
 }
 
 /** 本账号授权说明（有效期按账号各自不同）。 */

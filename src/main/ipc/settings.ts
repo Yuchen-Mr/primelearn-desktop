@@ -48,7 +48,11 @@ function failure(code: string, message: string): IpcResult<never> {
 }
 
 function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  const raw = error instanceof Error ? error.message : String(error)
+  return raw
+    .replace(/https?:\/\/[^\s，。)]+/gi, '<地址>')
+    .replace(/[A-Za-z]:\\[^\s，。)]+/g, '<路径>')
+    .slice(0, 120)
 }
 
 function statusOf(scheduler: DailyScheduler | null, baseUrl: string): SchedulerStatusDto {

@@ -8,6 +8,7 @@ import {
   nativeImage,
   net,
   safeStorage,
+  session,
   screen
 } from 'electron'
 import { join } from 'path'
@@ -35,6 +36,7 @@ import { ensureExamBank } from './platform/bank-switch'
 import {
   LICENSE_STATE_CHANNEL,
   PLATFORM_STATE_CHANNEL,
+  DAILY_EVENT_CHANNEL,
   RUNTIME_CHANNEL,
   SCHEDULER_STATE_CHANNEL,
   type DailyLogDto,
@@ -48,6 +50,12 @@ import { PlatformClient } from './platform/client'
 import { quicOriginFor } from './license/license-quic'
 import { tcpPing } from './platform/ping'
 import { PlatformHealth } from './platform/platform-health'
+import { WriteGate } from './platform/write-gate'
+import { ExamSessionStore, storeFileKey, todayKey } from './platform/exam-session-store'
+import { ProgressStore, createProgressSnapshot } from './platform/progress-store'
+import { PaperMetaStore } from './platform/paper-meta-store'
+import { AccountStore, type SecretCipher } from './storage/account-store'
+import { SettingsStore } from './storage/settings-store'
 
 /**
  * 授权服务走 HTTP/3：目标网络的 TCP 握手会被重置，而 Cloudflare 的 DNS 记录已声明
@@ -58,12 +66,10 @@ if (licenseQuicOrigin) {
   app.commandLine.appendSwitch('enable-quic')
   app.commandLine.appendSwitch('origin-to-force-quic-on', licenseQuicOrigin)
 }
-import { WriteGate } from './platform/write-gate'
-import { ExamSessionStore, storeFileKey, todayKey } from './platform/exam-session-store'
-import { ProgressStore, createProgressSnapshot } from './platform/progress-store'
-import { PaperMetaStore } from './platform/paper-meta-store'
-import { AccountStore, type SecretCipher } from './storage/account-store'
-import { SettingsStore } from './storage/settings-store'
+
+process.on('unhandledRejection', (reason) => {
+  console.warn('[未处理异常]', reason)
+})
 
 let scheduler: DailyScheduler | null = null
 let mainWindow: BrowserWindow | null = null
@@ -146,12 +152,6 @@ function loadDevEnv(): void {
 /** 进程启动时间，用于打印首屏耗时。 */
 const appStartedAt = Date.now()
 
-// 本机网络对 *.supabase.co 的 TCP/TLS 会被重置，但 QUIC/UDP 可用。
-// TCP 第一步就被重置 → 拿不到 Alt-Svc → 必须在启动时强制该域名走 HTTP/3。
-const licenseEndpointHost = new URL(DEFAULT_LICENSE_ENDPOINT).host
-app.commandLine.appendSwitch('enable-quic')
-app.commandLine.appendSwitch('origin-to-force-quic-on', `${licenseEndpointHost}:443`)
-
 function createWindow(): BrowserWindow {
   // 按设计原型 1440×900 打开；屏幕装不下时缩到可用区域内
   const workArea = screen.getPrimaryDisplay().workAreaSize
@@ -165,6 +165,7 @@ function createWindow(): BrowserWindow {
     minHeight: 620,
     show: false,
     autoHideMenuBar: true,
+    backgroundColor: '#ffffff',
     title: 'PrimeLearn',
     icon,
     webPreferences: {
@@ -193,7 +194,7 @@ function createWindow(): BrowserWindow {
   win.webContents.setWindowOpenHandler((details) => {
     // 只允许打开 http/https 外链，拒绝 file:// 与自定义协议
     if (/^https?:\/\//i.test(details.url)) {
-      void shell.openExternal(details.url)
+      shell.openExternal(details.url).catch(() => undefined)
     }
     return { action: 'deny' }
   })
@@ -307,7 +308,7 @@ function quitApp(): void {
 
 /** 多账号无人值守调度：账号来自 accounts.json，凭据用 safeStorage 加解密。 */
 function createDailyScheduler(
-  mainWindow: BrowserWindow,
+  getWindow: () => BrowserWindow | null,
   accounts: AccountStore,
   getBaseUrl: () => string,
   dataDir: string,
@@ -327,14 +328,16 @@ function createDailyScheduler(
       message: safeMessage
     }
     logStore.append(entry)
-    if (!mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('daily:event', entry)
+    const win = getWindow()
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(DAILY_EVENT_CHANNEL, entry)
     }
   }
 
   runtime.setListener((state) => {
-    if (!mainWindow.isDestroyed()) {
-      mainWindow.webContents.send(RUNTIME_CHANNEL, state)
+    const win = getWindow()
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(RUNTIME_CHANNEL, state)
     }
   })
 
@@ -348,8 +351,9 @@ function createDailyScheduler(
 
   const dailyScheduler = new DailyScheduler({
     onStateChange: (status) => {
-      if (!mainWindow?.isDestroyed()) {
-        mainWindow?.webContents.send(SCHEDULER_STATE_CHANNEL, { available: true, ...status })
+      const win = getWindow()
+      if (win && !win.isDestroyed()) {
+        win.webContents.send(SCHEDULER_STATE_CHANNEL, { available: true, ...status })
       }
       refreshTrayMenu()
     },
@@ -808,6 +812,12 @@ app
     const startupStartedAt = Date.now()
     electronApp.setAppUserModelId('com.shaanmei.primelearn')
 
+    // 默认拒绝所有网页权限申请（摄像头/麦克风/定位/通知等），本项目不需要
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
+      callback(false)
+    )
+    session.defaultSession.setPermissionCheckHandler(() => false)
+
     app.on('browser-window-created', (_, window) => {
       optimizer.watchWindowShortcuts(window)
     })
@@ -851,7 +861,7 @@ app
       await license.ping()
       pushLicenseStatus()
     }
-    void pingLicense()
+    pingLicense().catch((error) => console.warn('[授权] 状态推送失败', error))
     // 启动时做一次授权校验（刷新状态栏「最近校验」），之后每 6 小时一次
     const runLicenseCheck = async (): Promise<void> => {
       try {
@@ -861,10 +871,15 @@ app
       }
       pushLicenseStatus()
     }
-    const licenseCheckTimer = setInterval(() => void runLicenseCheck(), 6 * 60 * 60 * 1000)
+    const licenseCheckTimer = setInterval(
+      () => {
+        runLicenseCheck().catch((error) => console.warn('[授权] 定时校验失败', error))
+      },
+      6 * 60 * 60 * 1000
+    )
     licenseCheckTimer.unref?.()
     const licensePingTimer = setInterval(() => {
-      void pingLicense()
+      pingLicense().catch((error) => console.warn('[授权] 状态推送失败', error))
     }, 30_000)
     licensePingTimer.unref?.()
 
@@ -884,7 +899,7 @@ app
       pushPlatformStatus()
     }
     const platformPingTimer = setInterval(() => {
-      void pingPlatform()
+      pingPlatform().catch((error) => console.warn('[平台] 状态推送失败', error))
     }, 30_000)
     platformPingTimer.unref?.()
 
@@ -1008,11 +1023,11 @@ app
     // 窗口优先：显示后再做磁盘清理与网络探测，避免首次启动被拖慢
     logStore.prune(settings.get().logRetentionDays)
     httpArchive.prune(7)
-    void pingLicense()
-    void runLicenseCheck()
-    void pingPlatform()
+    pingLicense().catch((error) => console.warn('[授权] 状态推送失败', error))
+    runLicenseCheck().catch((error) => console.warn('[授权] 校验失败', error))
+    pingPlatform().catch((error) => console.warn('[平台] 状态推送失败', error))
     scheduler = createDailyScheduler(
-      mainWindow,
+      () => mainWindow,
       accounts,
       getBaseUrl,
       dataDir,

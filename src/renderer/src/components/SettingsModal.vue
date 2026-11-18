@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type {
   BankCatalogDto,
   ExamBankDto,
@@ -21,7 +21,7 @@ const emit = defineEmits<{
 }>()
 
 const settingsForm = reactive<ExamSettingsDto>({
-  baseUrl: 'http://61.150.84.25:100',
+  baseUrl: '',
   createGapMinutes: 0.5,
   submitGapMinutes: 0.5,
   reviewGapMinutes: 1,
@@ -508,9 +508,24 @@ const pickerEmpty = computed(() => {
   return filteredReadingArticles.value.length === 0
 })
 
+const waitTimers = new Set<ReturnType<typeof setTimeout>>()
+
 function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      waitTimers.delete(timer)
+      resolve()
+    }, ms)
+    waitTimers.add(timer)
+  })
 }
+
+onBeforeUnmount(() => {
+  for (const timer of waitTimers) {
+    clearTimeout(timer)
+  }
+  waitTimers.clear()
+})
 
 async function openReadingPicker(kind: 'category' | 'child' | 'article'): Promise<void> {
   if (!hasEnabledAccount.value) {

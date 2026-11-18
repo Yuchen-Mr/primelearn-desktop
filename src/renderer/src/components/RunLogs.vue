@@ -125,8 +125,8 @@ watch(logsCollapsed, (collapsed) => {
     </div>
     <div ref="logBodyEl" class="log-body" @scroll="onLogScroll">
       <div
-        v-for="(entry, index) in visibleLogs"
-        :key="`${entry.at}-${index}`"
+        v-for="entry in visibleLogs"
+        :key="`${entry.at}-${entry.account}-${entry.message}`"
         class="log"
         :class="entry.level"
       >

@@ -27,7 +27,11 @@ function failure(code: string, message: string): IpcResult<never> {
 }
 
 function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  const raw = error instanceof Error ? error.message : String(error)
+  return raw
+    .replace(/https?:\/\/[^\s，。)]+/gi, '<地址>')
+    .replace(/[A-Za-z]:\\[^\s，。)]+/g, '<路径>')
+    .slice(0, 120)
 }
 
 function isValidIdCard(value: string): boolean {
@@ -115,6 +119,10 @@ export function registerAccountIpc(
       if (!password) {
         return failure('INVALID_PASSWORD', '密码不能为空')
       }
+      const rawName = typeof input?.name === 'string' ? input.name.trim() : ''
+      if (rawName.length > 64) {
+        return failure('INVALID_NAME', '账号名过长（最多 64 个字符）')
+      }
       if (!getBaseUrl()) {
         return failure(
           'NO_BASE_URL',
@@ -148,7 +156,7 @@ export function registerAccountIpc(
         const created = accounts.add({
           idCard,
           password,
-          name: typeof input?.name === 'string' ? input.name : undefined
+          name: rawName || undefined
         })
         accounts.markLogin(created.id, login.userId, login.userName)
         const saved = accounts.list().find((account) => account.id === created.id) ?? created
