@@ -143,7 +143,9 @@ export class LicenseService {
       return null
     }
 
-    const status: LicenseStatus = entry.status
+    // 缓存里的 active 可能已过 expiresAt：展示时按当前时间纠正为 expired
+    const expired = entry.status === 'active' && !!entry.expiresAt && entry.expiresAt <= Date.now()
+    const status: LicenseStatus = expired ? 'expired' : entry.status
     return {
       status,
       expiresAt: entry.expiresAt,

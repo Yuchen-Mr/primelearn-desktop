@@ -721,6 +721,34 @@ function createDailyScheduler(
       // 至少有一个账号完成才算本轮成功，用于失败退避
       return anyCompleted
     },
+    preStartCheck: async () => {
+      const enabled = accounts.list().filter((account) => account.enabled)
+      if (enabled.length === 0) {
+        return { ok: true }
+      }
+      const verdicts = await license.checkAll()
+      let blocked = 0
+      for (const account of enabled) {
+        const verdict = verdicts.get(account.id)
+        if (verdict && !isLicenseAllowed(verdict)) {
+          blocked += 1
+        }
+      }
+      if (blocked === enabled.length) {
+        for (const account of enabled) {
+          const verdict = verdicts.get(account.id)
+          if (verdict) {
+            runtime.step(account.id, 'login', 'blocked', `授权不可用：${verdict.message}`)
+            send(`本次不执行：${verdict.message}`, account.name)
+          }
+        }
+        return {
+          ok: false,
+          message: '所有账号授权均不可用，已停止运行；请续期授权后再点「开始运行」'
+        }
+      }
+      return { ok: true }
+    },
     onLog: send
   })
 
@@ -878,12 +906,35 @@ app
       pushLicenseStatus()
     }
     pingLicense().catch((error) => console.warn('[授权] 状态推送失败', error))
-    // 启动时做一次授权校验（刷新状态栏「最近校验」），之后每 6 小时一次
+    /** 独立日志通道（调度器外部使用）：写运行日志并推送界面。 */
+    const pushDailyLog = (message: string, account = ''): void => {
+      const safeMessage = redactSensitive(message)
+      const safeAccount = redactSensitive(account)
+      const entry: DailyLogDto = {
+        at: Date.now(),
+        level: classifyLogLevel(safeMessage),
+        account: safeAccount,
+        message: safeMessage
+      }
+      logStore.append(entry)
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(DAILY_EVENT_CHANNEL, entry)
+      }
+    }
+
+    // 启动时做一次授权校验（刷新状态栏与过期日志），之后每 6 小时一次
     const runLicenseCheck = async (): Promise<void> => {
       try {
-        await license.checkAll()
-      } catch {
+        const verdicts = await license.checkAll()
+        for (const account of accounts.list().filter((item) => item.enabled)) {
+          const verdict = verdicts.get(account.id)
+          if (verdict && !isLicenseAllowed(verdict)) {
+            pushDailyLog(`授权检查：${verdict.message}`, account.name)
+          }
+        }
+      } catch (error) {
         // 校验失败不阻断启动，状态栏会显示失败原因
+        console.warn('[授权] 校验失败', error)
       }
       pushLicenseStatus()
     }

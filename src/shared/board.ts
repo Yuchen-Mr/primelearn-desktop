@@ -62,11 +62,14 @@ export function describeLicense(license?: AccountLicenseDto | null): string {
     return '未校验'
   }
   const date = license.expiresAt ? new Date(license.expiresAt).toLocaleDateString('zh-CN') : ''
+  const expired =
+    license.status === 'active' && !!license.expiresAt && license.expiresAt <= Date.now()
+  if (license.status === 'expired' || expired) {
+    return date ? `已于 ${date} 到期` : '已到期'
+  }
   switch (license.status) {
     case 'active':
       return date ? `有效至 ${date}${license.offline ? '（离线核验）' : ''}` : '已授权'
-    case 'expired':
-      return date ? `已于 ${date} 到期` : '已到期'
     case 'revoked':
       return '已撤销'
     case 'unreachable':

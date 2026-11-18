@@ -99,3 +99,27 @@ test('describeLicense：各状态文案', () => {
   assert.equal(describeLicense(make({ status: 'invalid' })), '授权校验异常')
   assert.equal(describeLicense(make({ status: 'unknown' })), '未授权')
 })
+
+test('describeLicense：active 但已过 expiresAt 显示已到期', () => {
+  const past = Date.now() - 60_000
+  const text = describeLicense({
+    status: 'active',
+    expiresAt: past,
+    verifiedAt: Date.now(),
+    offline: false,
+    message: ''
+  })
+  assert.match(text, /到期/)
+})
+
+test('describeLicense：active 且未过期显示有效至', () => {
+  const future = Date.now() + 24 * 60 * 60 * 1000
+  const text = describeLicense({
+    status: 'active',
+    expiresAt: future,
+    verifiedAt: Date.now(),
+    offline: false,
+    message: ''
+  })
+  assert.match(text, /有效至/)
+})

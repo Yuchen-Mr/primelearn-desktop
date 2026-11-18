@@ -17,6 +17,8 @@ export interface DailySchedulerOptions {
   run: (trigger: SchedulerTrigger, signal: AbortSignal) => Promise<boolean>
   /** 今日任务状态；complete 时周期扫描直接跳过。 */
   todayStatus: () => Promise<TodayStatus>
+  /** 手动启动前的预检查（如授权）；返回 ok=false 时直接停止并记录消息。 */
+  preStartCheck?: () => Promise<{ ok: boolean; message?: string }>
   /** 周期扫描间隔（分钟），默认 30。 */
   scanIntervalMinutes?: number
   /** 零点唤醒宽限（秒），默认 60；0 表示零点整点即扫。 */
@@ -82,6 +84,15 @@ export class DailyScheduler {
     try {
       if (this.stopped) {
         return
+      }
+
+      if (this.options.preStartCheck) {
+        const pre = await this.options.preStartCheck()
+        if (!pre.ok) {
+          this.log(pre.message ?? '预检查未通过，已停止运行')
+          this.stop()
+          return
+        }
       }
 
       const status = await this.options.todayStatus()
