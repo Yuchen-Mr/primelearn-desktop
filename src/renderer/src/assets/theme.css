@@ -539,6 +539,24 @@ button {
   color: #fff;
 }
 
+.stage[data-state='failed'] .node {
+  background: #dc2626;
+  color: #fff;
+}
+
+.stage[data-state='failed'] {
+  color: #dc2626;
+}
+
+.stage[data-state='blocked'] .node {
+  background: #d97706;
+  color: #fff;
+}
+
+.stage[data-state='blocked'] {
+  color: #b45309;
+}
+
 .stage-sep {
   width: 14px;
   height: 1px;

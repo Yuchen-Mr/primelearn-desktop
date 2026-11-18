@@ -393,7 +393,7 @@ function isStepDone(step: RuntimeStepDto): boolean {
   if (step.status === 'done') {
     return true
   }
-  return step.status === 'skipped' && /已完成|已签到/.test(step.message)
+  return step.status === 'skipped' && /完成|已签到/.test(step.message)
 }
 
 function stepClass(step: RuntimeStepDto): string {

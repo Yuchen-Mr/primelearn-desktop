@@ -485,11 +485,8 @@ export class ExamRunner {
       progressed: examProgressScore(after) > examProgressScore(active.before) || studyProgressed
     }
 
-    this.state.activeRound = null
-    this.activeSession = null
-    this.nextSubmitAt = null
-    this.saveState()
-    this.emitRuntime()
+    // 收尾必须走 clearRound：把未结算成功的场次迁入 pendingSessions，避免丢失
+    this.clearRound()
     return result
   }
 

@@ -93,3 +93,17 @@ test('step：login/bank 映射到“准备”，exams 不覆盖已完成的考�
   const mock = runtime.list()[0].steps.find((s) => s.key === 'mockExam')!
   assert.equal(mock.status, 'done')
 })
+
+test('applyBoard：失败/阻塞步骤不被任务板刷新重置', () => {
+  const runtime = new RuntimeRegistry()
+  runtime.begin('a')
+  runtime.step('a', 'video', 'failed', '上报失败')
+  runtime.step('a', 'knowledge', 'blocked', '被阻塞')
+  runtime.applyBoard(
+    'a',
+    board([item('Course', 0, 1), item('StudyKnowledge', 0, 1), item('MockExam', 8, 8)])
+  )
+  const steps = runtime.list()[0].steps
+  assert.equal(steps.find((s) => s.key === 'video')!.status, 'failed')
+  assert.equal(steps.find((s) => s.key === 'knowledge')!.status, 'blocked')
+})

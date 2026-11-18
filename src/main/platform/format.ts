@@ -28,6 +28,9 @@ const ERROR_HINTS: Array<[RegExp, string]> = [
 
 /** 把底层错误转成中文描述（保留原始错误码作为括号说明）。 */
 export function formatError(error: unknown): string {
+  if (error === undefined || error === null) {
+    return '未知错误'
+  }
   const raw = error instanceof Error ? error.message : String(error)
   for (const [pattern, hint] of ERROR_HINTS) {
     const hit = raw.match(pattern)
@@ -35,5 +38,5 @@ export function formatError(error: unknown): string {
       return `${hint}（${hit[0]}）`
     }
   }
-  return raw || '未知错误'
+  return raw && raw !== '[object Object]' ? raw : '未知错误'
 }

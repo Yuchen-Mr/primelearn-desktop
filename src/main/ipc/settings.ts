@@ -162,7 +162,7 @@ export function registerSettingsIpc(
       try {
         return success(await readPapers(bankId))
       } catch (error) {
-        return failure('PAPERS_ERROR', error instanceof Error ? error.message : String(error))
+        return failure('PAPERS_ERROR', describe(error))
       }
     }
   )
@@ -176,7 +176,7 @@ export function registerSettingsIpc(
         logStore.prune(saved.logRetentionDays)
         return success(saved)
       } catch (error) {
-        return failure('STORE_ERROR', error instanceof Error ? error.message : String(error))
+        return failure('STORE_ERROR', describe(error))
       }
     }
   )

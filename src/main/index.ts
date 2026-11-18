@@ -25,7 +25,12 @@ import { TelemetryWriter } from './logging/telemetry'
 import { computeRunDeadline } from './automation/run-window'
 import { registerAccountIpc } from './ipc/accounts'
 import { LicenseCache } from './license/license-cache'
-import { LicenseClient, type LicenseChecker, type LicenseVerdict } from './license/license-client'
+import {
+  LicenseClient,
+  isSameLocalDay,
+  type LicenseChecker,
+  type LicenseVerdict
+} from './license/license-client'
 import { DEFAULT_LICENSE_ENDPOINT, LICENSE_PUBLIC_KEY_BASE64 } from './license/license-config'
 import { LicenseService, isLicenseAllowed } from './license/license-service'
 import { registerLicenseIpc } from './ipc/license'
@@ -341,13 +346,60 @@ function createDailyScheduler(
     }
   })
 
+  /** 授权校验：并发 + 8 秒整体超时；超时用本地缓存（仅同日、未过期）兜底；60 秒内复用。 */
+  let recentLicenseVerdicts: Map<string, LicenseVerdict> | null = null
+  let recentLicenseAt = 0
+  const readLicenseVerdicts = async (): Promise<Map<string, LicenseVerdict>> => {
+    const now = Date.now()
+    if (recentLicenseVerdicts && now - recentLicenseAt < 60_000) {
+      return recentLicenseVerdicts
+    }
+
+    const raced = await Promise.race([
+      license.checkAll(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000))
+    ])
+    if (raced) {
+      recentLicenseVerdicts = raced
+      recentLicenseAt = Date.now()
+      return raced
+    }
+
+    const enabled = accounts.list().filter((account) => account.enabled)
+    const fallback = new Map<string, LicenseVerdict>()
+    for (const account of enabled) {
+      const cached = license.cached(account.id)
+      const usable =
+        !!cached &&
+        cached.status === 'active' &&
+        !!cached.expiresAt &&
+        cached.expiresAt > now &&
+        isSameLocalDay(cached.verifiedAt, now)
+      fallback.set(
+        account.id,
+        usable && cached
+          ? { ...cached, offline: true, message: '授权校验超时，使用今日已核验的授权继续' }
+          : {
+              status: 'unknown',
+              expiresAt: cached?.expiresAt ?? null,
+              verifiedAt: now,
+              offline: true,
+              message: '授权校验超时，且无当日本地授权'
+            }
+      )
+    }
+    return fallback
+  }
+
   // 联调时可临时压缩墙钟时间；不设置这些环境变量时完全走默认值。
   const holdOverrideSeconds = envNumber('PRIMELEARN_HOLD_SECONDS')
   const forcedSessions = envNumber('PRIMELEARN_FORCED_SESSIONS')
   const checkinRetries = envNumber('PRIMELEARN_CHECKIN_RETRIES', 5)
   const checkinDelaySeconds = envNumber('PRIMELEARN_CHECKIN_DELAY_SECONDS', 300)
 
-  seedDevAccount(accounts)
+  if (is.dev) {
+    seedDevAccount(accounts)
+  }
 
   const dailyScheduler = new DailyScheduler({
     onStateChange: (status) => {
@@ -450,23 +502,8 @@ function createDailyScheduler(
 
       await warnIfClockSkewed(baseUrl, send)
 
-      // 授权校验：不可用的账号不参与本轮（含断网当天兜底）
-      // 同样给 8 秒整体上限：授权服务不可达时用本地缓存判断，避免长时间卡住
-      const verdicts = await Promise.race([
-        license.checkAll(),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000))
-      ])
-      if (!verdicts) {
-        send('授权校验超时（8 秒），本次按本地授权状态判断')
-      }
-      const cachedVerdict = (id: string): LicenseVerdict =>
-        license.cached(id) ?? {
-          status: 'unknown',
-          expiresAt: null,
-          verifiedAt: Date.now(),
-          offline: true,
-          message: '授权校验超时，且无本地缓存'
-        }
+      // 授权校验：复用近期结果（60 秒内），否则并发校验并有 8 秒上限
+      const verdicts = await readLicenseVerdicts()
 
       const runnable: typeof credentials = []
       for (const account of credentials) {
@@ -474,7 +511,15 @@ function createDailyScheduler(
           break
         }
 
-        const verdict = verdicts?.get(account.id) ?? cachedVerdict(account.id)
+        const verdict =
+          verdicts.get(account.id) ??
+          ({
+            status: 'unknown' as const,
+            expiresAt: null,
+            verifiedAt: Date.now(),
+            offline: true,
+            message: '授权状态未知'
+          } as const)
         if (isLicenseAllowed(verdict)) {
           runnable.push(account)
           if (verdict.offline) {
@@ -596,13 +641,13 @@ function createDailyScheduler(
               `题库：${examSettings.bankName || examSettings.bankId}`
             )
           } else {
-            runtime.step(account.id, 'bank', 'skipped', '未预设题库，沿用平台当前题库')
+            runtime.step(account.id, 'bank', 'done', '未预设题库，沿用当前题库')
           }
 
           prepared.push({ account, label, client, accountKey, progressStore, signDays })
         } catch (error) {
           accounts.markResult(account.id, '失败')
-          const detail = formatError(error)
+          const detail = redactSensitive(formatError(error))
           runtime.fail(account.id, detail)
           send(`执行失败：${detail}`, label)
           showAppNotification('PrimeLearn', `${label} 执行失败：${detail}`)
@@ -725,7 +770,7 @@ function createDailyScheduler(
               }
             } catch (error) {
               accounts.markResult(account.id, '失败')
-              const detail = formatError(error)
+              const detail = redactSensitive(formatError(error))
               runtime.fail(account.id, detail)
               send(`执行失败：${detail}`, label)
               // 账号失败时通知，不打断其余账号运行
@@ -743,33 +788,8 @@ function createDailyScheduler(
       if (enabled.length === 0) {
         return { ok: true }
       }
-      // 授权服务若不可达，单账号最坏要 30 秒（2 次×15 秒超时）；
-      // 这里给整体 8 秒上限，超时后改用本地缓存判断，避免“点开始卡几分钟”
-      const preStartTimeoutMs = 8_000
-      const raced = await Promise.race([
-        license.checkAll(),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), preStartTimeoutMs))
-      ])
-      const verdicts =
-        raced ??
-        new Map(
-          enabled.map((account) => {
-            const cached = license.cached(account.id)
-            const verdict =
-              cached ??
-              ({
-                status: 'unknown' as const,
-                expiresAt: null,
-                verifiedAt: Date.now(),
-                offline: true,
-                message: '授权校验超时，且无本地缓存'
-              } as const)
-            return [account.id, verdict] as const
-          })
-        )
-      if (!raced) {
-        send(`授权校验超时（${preStartTimeoutMs / 1000} 秒），本次按本地授权状态判断`)
-      }
+      // 并发 + 8 秒整体超时；超时走本地（同日、未过期）缓存兜底
+      const verdicts = await readLicenseVerdicts()
       let blocked = 0
       for (const account of enabled) {
         const verdict = verdicts.get(account.id)
@@ -896,6 +916,9 @@ if (!gotSingleInstanceLock) {
 app
   .whenReady()
   .then(() => {
+    if (!gotSingleInstanceLock) {
+      return
+    }
     const startupStartedAt = Date.now()
     electronApp.setAppUserModelId('com.shaanmei.primelearn')
 

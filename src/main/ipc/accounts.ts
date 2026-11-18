@@ -185,6 +185,7 @@ export function registerAccountIpc(
         accounts.markLogin(created.id, login.userId, login.userName)
         try {
           const syncClient = new PlatformClient({ baseUrl: getBaseUrl(), idCard, password })
+          await syncClient.login()
           await syncProgressSnapshot(syncClient, dataDir, login.userId)
         } catch (error) {
           console.warn('[同步] 添加账号后同步进度失败', error)

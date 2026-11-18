@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import { redactSensitive } from './redact'
 
 test('脱敏 18 位身份证，保留前后段', () => {
-  assert.equal(redactSensitive('账号 612523197502283311 登录'), '账号 612523********3311 登录')
+  assert.equal(redactSensitive('账号 110101199001011234 登录'), '账号 110101********1234 登录')
 })
 
 test('脱敏 15 位身份证', () => {
-  assert.equal(redactSensitive('证件 612523197502283 已读'), '证件 612523*****2283 已读')
+  assert.equal(redactSensitive('证件 110101199001011 已读'), '证件 110101*****1011 已读')
 })
 
 test('脱敏 URL 参数里的密码', () => {
@@ -39,7 +39,7 @@ test('14 位数字不被误判为身份证', () => {
 })
 
 test('重复脱敏结果不变（幂等）', () => {
-  const input = 'pwd=abc&idcard=612523197502283311 Cookie: a=b'
+  const input = 'pwd=abc&idcard=110101199001011234 Cookie: a=b'
   const once = redactSensitive(input)
   assert.equal(redactSensitive(once), once)
 })

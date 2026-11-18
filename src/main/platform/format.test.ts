@@ -34,3 +34,9 @@ test('formatError：中文错误原样返回，未知空值给默认', () => {
   assert.equal(formatError(new Error('平台未返回原因')), '平台未返回原因')
   assert.equal(formatError(''), '未知错误')
 })
+
+test('formatError：非 Error 输入兜底为未知错误', () => {
+  assert.equal(formatError(undefined), '未知错误')
+  assert.equal(formatError(null), '未知错误')
+  assert.equal(formatError({ code: 5 }), '未知错误')
+})

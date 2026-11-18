@@ -123,3 +123,26 @@ test('describeLicense：active 且未过期显示有效至', () => {
   })
   assert.match(text, /有效至/)
 })
+
+test('describeLicense：无 expiresAt 的过期/有效分支', () => {
+  assert.equal(
+    describeLicense({
+      status: 'expired',
+      expiresAt: null,
+      verifiedAt: Date.now(),
+      offline: false,
+      message: ''
+    }),
+    '已到期'
+  )
+  assert.equal(
+    describeLicense({
+      status: 'active',
+      expiresAt: null,
+      verifiedAt: Date.now(),
+      offline: false,
+      message: ''
+    }),
+    '已授权'
+  )
+})

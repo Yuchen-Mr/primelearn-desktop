@@ -67,3 +67,20 @@ test('WriteGate 有界并发：并发上限 2 时最多 2 个同时执行', asyn
   )
   assert.equal(maxRunning, 2)
 })
+
+test('WriteGate 两级嵌套：父闸门全局限流，子闸门账号内串行', async () => {
+  const parent = new WriteGate(60_000, 2)
+  const childA = new WriteGate(60_000, 1, parent)
+  const childB = new WriteGate(60_000, 1, parent)
+  let running = 0
+  let maxRunning = 0
+  const task = async (): Promise<void> => {
+    running += 1
+    maxRunning = Math.max(maxRunning, running)
+    await delay(20)
+    running -= 1
+  }
+  await Promise.all([childA.run(task), childA.run(task), childB.run(task), childB.run(task)])
+  // 父闸门并发上限 2
+  assert.equal(maxRunning, 2)
+})

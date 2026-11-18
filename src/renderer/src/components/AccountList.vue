@@ -19,56 +19,7 @@ const emit = defineEmits<{
 }>()
 
 /** 授权异常时在账号名后显示小标签；正常授权不打扰。 */
-const licenseTagCache = new WeakMap<AccountDto, { text: string; cls: string } | null>()
-function licenseTag(account: AccountDto): { text: string; cls: string } | null {
-  if (licenseTagCache.has(account)) {
-    return licenseTagCache.get(account) ?? null
-  }
-  const result = computeLicenseTag(account)
-  licenseTagCache.set(account, result)
-  return result
-}
-
-const progressCache = new WeakMap<AccountRow, ReturnType<typeof computeProgressOf>>()
-function progressOf(row: AccountRow): ReturnType<typeof computeProgressOf> {
-  const cached = progressCache.get(row)
-  if (cached) {
-    return cached
-  }
-  const result = computeProgressOf(row)
-  progressCache.set(row, result)
-  return result
-}
-
-function computeLicenseTag(account: AccountDto): { text: string; cls: string } | null {
-  const license = account.license
-  if (!license) {
-    return null
-  }
-
-  switch (license.status) {
-    case 'active':
-      return license.offline ? { text: '离线授权', cls: 'info' } : null
-    case 'expired':
-      return { text: '已到期', cls: '' }
-    case 'revoked':
-      return { text: '已撤销', cls: '' }
-    case 'unreachable':
-      return { text: '授权不可达', cls: '' }
-    case 'invalid':
-      return { text: '授权异常', cls: '' }
-    default:
-      return { text: '未授权', cls: '' }
-  }
-}
-
-function initial(row: AccountRow): string {
-  const name = row.account.name?.trim()
-  return name ? name.slice(0, 1) : '—'
-}
-
-/** 任务完成度：value 形如 "4/4"，相等即完成。 */
-function computeProgressOf(row: AccountRow): {
+function progressOf(row: AccountRow): {
   done: number
   total: number
   percent: number
@@ -93,6 +44,34 @@ function computeProgressOf(row: AccountRow): {
   }
   const total = row.tasks.length || 0
   return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100), hasData }
+}
+
+/** 授权异常时在账号名后显示小标签；正常授权不打扰。 */
+function licenseTag(account: AccountDto): { text: string; cls: string } | null {
+  const license = account.license
+  if (!license) {
+    return null
+  }
+
+  switch (license.status) {
+    case 'active':
+      return license.offline ? { text: '离线授权', cls: 'info' } : null
+    case 'expired':
+      return { text: '已到期', cls: '' }
+    case 'revoked':
+      return { text: '已撤销', cls: '' }
+    case 'unreachable':
+      return { text: '授权不可达', cls: '' }
+    case 'invalid':
+      return { text: '授权异常', cls: '' }
+    default:
+      return { text: '未授权', cls: '' }
+  }
+}
+
+function initial(row: AccountRow): string {
+  const name = row.account.name?.trim()
+  return name ? name.slice(0, 1) : '—'
 }
 
 /** 账号状态样式统一映射到 status.* 系列。 */
