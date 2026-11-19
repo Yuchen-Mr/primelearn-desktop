@@ -341,6 +341,9 @@ function createDailyScheduler(
     }
   }
 
+  /** 授权不可用提示按「账号+日期」去重，避免每 30 分钟刷屏 */
+  const licenseSkipNotified = new Set<string>()
+
   runtime.setListener((state) => {
     const win = getWindow()
     if (win && !win.isDestroyed()) {
@@ -536,7 +539,11 @@ function createDailyScheduler(
         }
 
         runtime.step(account.id, 'login', 'blocked', `授权不可用：${verdict.message}`)
-        send(`本次不执行：${verdict.message}`, account.name)
+        const noticeKey = `${todayKey()}:${account.id}`
+        if (!licenseSkipNotified.has(noticeKey)) {
+          licenseSkipNotified.add(noticeKey)
+          send(`本次不执行：${verdict.message}`, account.name)
+        }
       }
 
       // 被跳过的账号（授权不可用等）：仍尝试登录刷新一次任务板快照，
@@ -570,12 +577,10 @@ function createDailyScheduler(
       if (runnable.length === 0) {
         const blockedNames = credentials.map((account) => account.name).join('、')
         send(
-          completedIds.size > 0
-            ? `未完成账号（${blockedNames}）授权均不可用，已停止调度；续期后再点「开始运行」`
-            : '所有账号授权均不可用，已停止运行；请续期授权后再点「开始运行」'
+          `本次无可用账号（${blockedNames} 授权不可用），已跳过本次执行；` +
+            '调度保持运行，续期后下次扫描/次日会继续，不影响其它账号'
         )
-        // 授权问题不是临时故障，重试无意义：停止调度，避免每 30 分钟反复空跑
-        scheduler?.stop()
+        // 不停止调度：无人值守时次日日切仍需自动执行；已完成的账号不受影响
         return true
       }
 
@@ -847,7 +852,7 @@ function createDailyScheduler(
         }
         return {
           ok: false,
-          message: '所有账号授权均不可用，已停止运行；请续期授权后再点「开始运行」'
+          message: '所有账号授权均不可用，本次跳过；调度保持运行，续期后会自动继续'
         }
       }
       return { ok: true }

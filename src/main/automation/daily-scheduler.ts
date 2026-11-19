@@ -89,8 +89,7 @@ export class DailyScheduler {
       if (this.options.preStartCheck) {
         const pre = await this.options.preStartCheck()
         if (!pre.ok) {
-          this.log(pre.message ?? '预检查未通过，已停止运行')
-          this.stop()
+          this.log(pre.message ?? '预检查未通过，本次跳过')
           return
         }
       }
