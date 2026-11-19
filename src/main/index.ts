@@ -568,7 +568,12 @@ function createDailyScheduler(
       }
 
       if (runnable.length === 0) {
-        send('所有账号授权均不可用，已停止运行；请续期授权后再点「开始运行」')
+        const blockedNames = credentials.map((account) => account.name).join('、')
+        send(
+          completedIds.size > 0
+            ? `未完成账号（${blockedNames}）授权均不可用，已停止调度；续期后再点「开始运行」`
+            : '所有账号授权均不可用，已停止运行；请续期授权后再点「开始运行」'
+        )
         // 授权问题不是临时故障，重试无意义：停止调度，避免每 30 分钟反复空跑
         scheduler?.stop()
         return true
