@@ -619,7 +619,8 @@ export class ExamRunner {
         // 开考前只读守卫：平台若已有未完成考试，仅提示（本地台账才是主闸门）
         try {
           const unfinished = await this.client.existsNoFinish(paper.paperId, item.type)
-          if (unfinished > 0) {
+          // 只在本轮第 1 场提示：后续场次的“未完成”就是本轮刚开的并行场次，提示会误导
+          if (unfinished > 0 && index === 0) {
             this.onProgress?.(
               `【考试】提示：平台存在 ${unfinished} 场未完成考试（${item.type === 1 ? '模拟考试' : '手机考试'}），本轮仍按计划开考`
             )

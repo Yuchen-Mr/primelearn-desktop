@@ -539,6 +539,34 @@ function createDailyScheduler(
         send(`本次不执行：${verdict.message}`, account.name)
       }
 
+      // 被跳过的账号（授权不可用等）：仍尝试登录刷新一次任务板快照，
+      // 让界面能看到“今日真实进度”，避免长期挂机显示旧数据
+      for (const account of credentials) {
+        if (runnable.includes(account)) {
+          continue
+        }
+        try {
+          const client = new PlatformClient({
+            baseUrl,
+            idCard: account.idCard,
+            password: account.password
+          })
+          const { login } = await client.login()
+          const board = await client.getTaskBoard()
+          let todayPoints: number | null = null
+          try {
+            todayPoints = (await client.refreshFirstIndex()).todayPoints
+          } catch (error) {
+            console.warn('[同步] 读取今日积分失败', error)
+          }
+          new ProgressStore(join(dataDir, 'progress', `${storeFileKey(login.userId)}.json`)).save(
+            createProgressSnapshot(login.userId, board, todayPoints, todayKey())
+          )
+        } catch (error) {
+          console.warn('[同步] 刷新被跳过账号快照失败', error)
+        }
+      }
+
       if (runnable.length === 0) {
         send('所有账号授权均不可用，已停止运行；请续期授权后再点「开始运行」')
         // 授权问题不是临时故障，重试无意义：停止调度，避免每 30 分钟反复空跑
