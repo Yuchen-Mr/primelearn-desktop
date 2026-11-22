@@ -672,11 +672,15 @@ export class PlatformClient {
     ksmxid: string
   ): Promise<{ success: boolean; message: string }> {
     const body = await this.write(() =>
-      this.http.postForm('/Home/DoWriteAnswerAll', {
+      this.http.postForm('/Home/DoWriteAnswerAllOne', {
         answer,
         ksmxid
       })
     )
+    // 2026-11-23 平台 DoWriteAnswerAllOne 正常提交时返回空 body（网页 JS 也不看返回值）
+    if (!body.trim()) {
+      return { success: true, message: '已提交' }
+    }
     return parseExamSubmit(body)
   }
 
