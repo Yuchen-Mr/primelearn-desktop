@@ -1,4 +1,4 @@
-import { EsdtV2Cipher } from './esdt-v2'
+import { esdt } from './esdt'
 import {
   parseCurrentExamBank,
   parseExamBanks,
@@ -19,7 +19,6 @@ import {
 import { PlatformHttp, PlatformRequestError } from './http'
 import type { WriteGate } from './write-gate'
 import type { ExamBankDto, ExamStyleDto, ExamUnitDto, ExamYearDto } from '../../shared/ipc'
-import { createMobileSettlementPayload } from './mobile-settlement'
 import {
   parseCheckIn,
   parseCoursewareCategories,
@@ -114,7 +113,6 @@ function currentWeekRange(): { begin: string; end: string } {
 /** 平台协议最小闭环：登录、任务板、签到、知识、视频。 */
 export class PlatformClient {
   private readonly http: PlatformHttp
-  private readonly esdt = new EsdtV2Cipher()
   private readonly idCard: string
   private readonly password: string
   private readonly gate?: WriteGate
@@ -654,7 +652,12 @@ export class PlatformClient {
         pid: this.encrypt(userId)
       })
     )
-    return parseOperation(body)
+    const result = parseOperation(body)
+    // 2026-11-23 平台该接口改为 success:false + message="操作成功"（实际已进入考试）
+    if (!result.success && /操作成功/.test(result.message)) {
+      return { success: true, message: result.message }
+    }
+    return result
   }
 
   /** 读取考试页并解析 vData。 */
@@ -677,11 +680,11 @@ export class PlatformClient {
     return parseExamSubmit(body)
   }
 
-  /** 模拟考试结算。 */
+  /** 模拟考试结算（2026-11-23 平台改为 CloseEndTimeMobil，mxid2/mxid3 空串即可）。 */
   async settleMockExam(ksmxid: string): Promise<ExamSettlementResult> {
     const body = await this.write(() =>
       this.http.postForm(
-        '/Home/CEndTimeMobil',
+        '/Home/CloseEndTimeMobil',
         {
           ksmxid,
           mxid2: '',
@@ -693,16 +696,16 @@ export class PlatformClient {
     return parseSettlement(body)
   }
 
-  /** 手机考试结算；RSA 公钥必须来自本场考试页 vData.my。 */
-  async settleMobileExam(ksmxid: string, rsaPublicKeyXml: string): Promise<ExamSettlementResult> {
-    const { mxid2, mxid3 } = createMobileSettlementPayload(ksmxid, rsaPublicKeyXml)
+  /** 手机考试结算（2026-11-23 平台改为 CloseEndTimeOne，mxid2/mxid3 空串即可）。 */
+  async settleMobileExam(ksmxid: string, _rsaPublicKeyXml: string): Promise<ExamSettlementResult> {
+    void _rsaPublicKeyXml // 2026-11-23 起平台结算不再使用 RSA 参数，保留入参兼容调用方
     const body = await this.write(() =>
       this.http.postForm(
-        '/Home/CEndTimeOne',
+        '/Home/CloseEndTimeOne',
         {
           ksmxid,
-          mxid2,
-          mxid3
+          mxid2: '',
+          mxid3: ''
         },
         { timeoutMs: 60_000 }
       )
@@ -928,11 +931,11 @@ export class PlatformClient {
   }
 
   private encrypt(value: string): string {
-    return this.esdt.encrypt(value)
+    return esdt(value)
   }
 
   private encryptedParam(value: string): string {
-    return encodeURIComponent(this.esdt.encrypt(value))
+    return encodeURIComponent(esdt(value))
   }
 
   private requireUserId(): string {

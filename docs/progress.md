@@ -1,6 +1,6 @@
 # 开发进度（2026-11-11 更新）
 
-功能范围以 `docs/features.md` 为准，界面以 `docs/exam-automation-ui.html` 为准，平台接口以 `docs/openapi.yaml` 为准。
+功能范围以 `docs/features.md` 为准，界面以 `src/renderer/src/assets/theme.css` 为准，平台接口以 `docs/openapi.yaml` 为准。
 
 - 质量门禁：`npm run typecheck`、`npm run lint`、`npm run build`、`npm test`（73 个用例）均通过。
 - 打包：`npm run build:win` 可产出 Windows 安装包（NSIS，免签名）。

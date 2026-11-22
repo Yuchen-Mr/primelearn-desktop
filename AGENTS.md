@@ -58,7 +58,7 @@ npm run format       # Prettier
 
 ## UI 约束
 
-- 结构与文案参考 `docs/exam-automation-ui.html`；**视觉/配色以 `src/renderer/src/assets/theme.css` 为准**（第一版青绿：`#0D9488` / `#F0FDFA` / `#EA580C`）。
+- **视觉/配色以 `src/renderer/src/assets/theme.css` 为准**（第一版青绿：`#0D9488` / `#F0FDFA` / `#EA580C`）。
 - 主窗口最小 1180×620；保持左账号列表、右运行详情、底部日志、底部状态栏的结构。
 - 界面为 Vue 单文件组件 + 自定义 CSS，未引入第三方组件库；未讨论前不要擅自引入重型 UI 库。
 - 文案不要自行改写；需要改时先确认。

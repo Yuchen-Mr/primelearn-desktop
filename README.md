@@ -81,7 +81,6 @@ npm run build:win    # 打包 Windows 产物：dist/PrimeLearn-<version>-setup.e
 
 - `docs/features.md`：产品功能范围（验收依据）
 - `docs/openapi.yaml`：平台接口说明
-- `docs/exam-automation-ui.html`：界面视觉与文案依据
 - `docs/evidence-register.md`：协议证据登记表
 - `docs/progress.md`：开发进度与未完成项
 
