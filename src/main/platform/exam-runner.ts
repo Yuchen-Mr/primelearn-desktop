@@ -256,6 +256,12 @@ export class ExamRunner {
     // 先尝试恢复上一轮遗留的未结算场次（当日有效；不跨日）
     await this.recoverPendingSessions()
 
+    // 平台仍存在的未完成考试：直接续考、交卷、结算；不依赖成绩记录
+    const resumePaper = await this.resolvePaper(this.options.paperId)
+    if (resumePaper) {
+      await this.resumePlatformUnfinished(resumePaper.paperId)
+    }
+
     const active = this.state.activeRound
     if (active) {
       // 恢复未完成的轮次前也核对一次题库
@@ -347,6 +353,72 @@ export class ExamRunner {
     }
 
     return this.finish(await this.client.getTaskBoard(), rounds)
+  }
+
+  /** 继续并交卷平台已有的未完成考试；不依赖成绩记录，以任务板分数判断是否已满。 */
+  private async resumePlatformUnfinished(paperId?: string): Promise<void> {
+    if (!paperId) return
+    for (const type of [2, 3] as const) {
+      let list
+      try {
+        list = await this.client.getUnfinishedExams(type)
+      } catch (error) {
+        this.onProgress?.(`【考试】读取未完成考试失败：${formatError(error)}`)
+        continue
+      }
+      for (const item of list) {
+        if (item.paperId && item.paperId !== paperId) continue
+        const isMock = item.examType.includes('模拟')
+        const criterion = isMock ? 'MockExam' : 'MobileExam'
+        const boardBefore = await this.client.getTaskBoard()
+        const task = boardBefore.items.find((entry) => entry.criterion === criterion)
+        if (task && task.curAccumulate >= task.maxAccumulate) {
+          this.onProgress?.(
+            `【考试】${item.examType} 已满，跳过未完成场次 ${item.examDetailId.slice(0, 8)}`
+          )
+          continue
+        }
+        this.onProgress?.(
+          `【考试】继续未完成 ${item.examType}（${item.examDetailId.slice(0, 8)}）：补交并结算`
+        )
+        try {
+          const style = isMock ? 1 : 0
+          let entered = await this.client.enterExam(item.examDetailId, style)
+          if (!entered.success) {
+            entered = await this.client.enterExam(item.examDetailId, isMock ? 0 : 1)
+          }
+          if (!entered.success) {
+            this.onProgress?.(
+              `【考试】继续 ${item.examDetailId.slice(0, 8)} 失败：${entered.message}`
+            )
+            continue
+          }
+          await delay(300)
+          const page = await this.client.getExamPage()
+          const answer = buildExamAnswer(page.allQuestionArray)
+          const submit = await this.client.submitAnswers(answer, item.examDetailId)
+          if (!submit.success) {
+            this.onProgress?.(
+              `【考试】继续 ${item.examDetailId.slice(0, 8)} 交卷失败：${submit.message}`
+            )
+            continue
+          }
+          const settlement = isMock
+            ? await this.client.settleMockExam(item.examDetailId)
+            : await this.client.settleMobileExam(item.examDetailId, page.rsaPublicKeyXml)
+          this.onProgress?.(`【考试】补交未完成 ${item.examType}：${settlement.score} 分`)
+          const boardAfter = await this.client.getTaskBoard()
+          const taskAfter = boardAfter.items.find((entry) => entry.criterion === criterion)
+          if (taskAfter && taskAfter.curAccumulate >= taskAfter.maxAccumulate) {
+            this.onProgress?.(`【考试】${item.examType} 已满，停止补交`)
+          }
+        } catch (error) {
+          this.onProgress?.(
+            `【考试】补交未完成 ${item.examDetailId.slice(0, 8)} 异常：${formatError(error)}`
+          )
+        }
+      }
+    }
   }
 
   private async startRound(

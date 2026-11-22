@@ -111,6 +111,15 @@ function currentWeekRange(): { begin: string; end: string } {
 }
 
 /** 平台协议最小闭环：登录、任务板、签到、知识、视频。 */
+export interface UnfinishedExam {
+  examDetailId: string
+  paperId: string
+  examType: string
+  mark: number
+  startTime: string
+  endTime: string
+}
+
 export class PlatformClient {
   private readonly http: PlatformHttp
   private readonly idCard: string
@@ -718,18 +727,35 @@ export class PlatformClient {
   }
 
   /** 读取学习统计中的考试记录。
-   * 2026-11-23 平台把 type 过滤改成「空 type 才返回全部」；传「手机模拟/手机自测」
-   * 会返回 total=0。先查空 type，再按需回退旧 type，避免误判“未确认落库”。
+   * 平台「个人考试成绩」的 tab 使用中文 type（手机考试/手机自测/手机模拟）；
+   * 空 type 返回的是理论考试记录，不能当作全部记录使用。
    */
-  async getAchievements(type = ''): Promise<ExamAchievement[]> {
+  async getAchievements(type = '手机模拟'): Promise<ExamAchievement[]> {
     const userId = this.requireUserId()
-    const query = (value: string): string =>
-      `/ExamManger/P_ExamDetail/GetPersonExamAchievementListOne?rows=20&page=1&pid=${encodeURIComponent(userId)}&type=${encodeURIComponent(value)}`
-    const all = parseAchievements(await this.http.get(query('')))
-    if (all.length > 0 || type.length === 0) {
-      return all
-    }
-    return parseAchievements(await this.http.get(query(type)))
+    const body = await this.http.get(
+      `/ExamManger/P_ExamDetail/GetPersonExamAchievementListOne?rows=20&page=1&pid=${encodeURIComponent(userId)}&type=${encodeURIComponent(type)}`
+    )
+    return parseAchievements(body)
+  }
+
+  /**
+   * 读取「我的未完成考试」列表。type: 2=手机自测, 3=手机模拟
+   * 页面 /PersonWap/MyNotFinish 的列表接口；用于继续交卷，不依赖成绩记录。
+   */
+  async getUnfinishedExams(type: 2 | 3): Promise<UnfinishedExam[]> {
+    const userId = this.requireUserId()
+    const body = await this.http.get(
+      `/ExamManger/P_ExamDetail/GetMyNotExamListOne?type=${type}&rows=50&page=1&pid=${encodeURIComponent(userId)}`
+    )
+    const root = JSON.parse(body) as { data?: Array<Record<string, unknown>> }
+    return (root.data ?? []).map((item) => ({
+      examDetailId: String(item.ExamDetailId ?? item.examDetailId ?? ''),
+      paperId: String(item.PaperId ?? item.paperId ?? ''),
+      examType: String(item.ExamType ?? item.examType ?? ''),
+      mark: Number(item.Mark ?? item.mark ?? 0),
+      startTime: String(item.StartTime ?? item.startTime ?? ''),
+      endTime: String(item.EndTime ?? item.endTime ?? '')
+    }))
   }
 
   /**
