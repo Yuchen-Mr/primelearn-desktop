@@ -717,13 +717,19 @@ export class PlatformClient {
     return parseSettlement(body)
   }
 
-  /** 读取学习统计中的考试记录。 */
-  async getAchievements(type = '手机模拟'): Promise<ExamAchievement[]> {
+  /** 读取学习统计中的考试记录。
+   * 2026-11-23 平台把 type 过滤改成「空 type 才返回全部」；传「手机模拟/手机自测」
+   * 会返回 total=0。先查空 type，再按需回退旧 type，避免误判“未确认落库”。
+   */
+  async getAchievements(type = ''): Promise<ExamAchievement[]> {
     const userId = this.requireUserId()
-    const body = await this.http.get(
-      `/ExamManger/P_ExamDetail/GetPersonExamAchievementListOne?rows=20&page=1&pid=${encodeURIComponent(userId)}&type=${encodeURIComponent(type)}`
-    )
-    return parseAchievements(body)
+    const query = (value: string): string =>
+      `/ExamManger/P_ExamDetail/GetPersonExamAchievementListOne?rows=20&page=1&pid=${encodeURIComponent(userId)}&type=${encodeURIComponent(value)}`
+    const all = parseAchievements(await this.http.get(query('')))
+    if (all.length > 0 || type.length === 0) {
+      return all
+    }
+    return parseAchievements(await this.http.get(query(type)))
   }
 
   /**

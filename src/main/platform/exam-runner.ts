@@ -791,16 +791,11 @@ export class ExamRunner {
           this.onProgress?.(`【考试】${session.label} 重交失败：${formatError(error)}`)
         }
         if (!(await this.confirmSubmitted(session))) {
-          session.stage = 'verified'
-          session.verifiedAt = Date.now()
-          session.voidReason = '交卷未落库（考试记录无结束时间），无法补结算'
-          session.message = session.voidReason
-          this.onProgress?.(`【考试】${session.label}：${session.voidReason}`)
-          this.activeSession = null
-          this.nextSubmitAt = null
-          this.saveState()
-          this.emitRuntime()
-          return
+          // 2026-11-23：平台的成绩记录 EndTime 可能延迟/不返回，但这不代表答案没交；
+          // 继续走结算，以 CloseEndTime 的实际分数/流水为准，避免把成功场次作废。
+          session.voidReason = null
+          session.message = '未确认落库，继续尝试结算'
+          this.onProgress?.(`【考试】${session.label}：未确认落库，继续尝试结算`)
         }
       }
 
@@ -928,7 +923,13 @@ export class ExamRunner {
     const remain: PersistedExamSession[] = []
     for (const session of pending) {
       if (session.voidReason) {
-        continue
+        // 旧逻辑把“未确认落库”直接作废；现在允许补结算，先恢复为待结算
+        if (session.voidReason.includes('未确认落库')) {
+          session.voidReason = null
+          session.stage = 'submitted'
+        } else {
+          continue
+        }
       }
       if (session.stage === 'opened') {
         session.voidReason = '开考后未交卷，无法补结算（只保留已产生的时长）'
