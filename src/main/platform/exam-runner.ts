@@ -968,6 +968,12 @@ export class ExamRunner {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const list = await this.client.getAchievements(session.type === 2 ? '手机自测' : '手机模拟')
+        if (list.length === 0) {
+          // 平台成绩列表偶尔整页为空；交卷响应成功时不能因此反复重交，
+          // 后续由 /Home/CEndTime 的结果决定是否真正成功。
+          this.onProgress?.(`【考试】${session.label}：成绩列表暂时为空，按交卷成功继续`)
+          return true
+        }
         const hit = list.find((x) => x.examDetailId.toLowerCase() === session.ksmxid.toLowerCase())
         if (hit && (hit.endTime ?? '').trim().length > 0) {
           return true
@@ -1153,7 +1159,11 @@ export class ExamRunner {
       mark = hit?.mark ?? 0
     } catch (error) {
       console.warn('[忽略异常]', error)
-      // 成绩不可用时保持 0
+      // 成绩不可用时由已拿到的 CEndTime 结果兜底
+    }
+    // 成绩列表为空/延迟时，CEndTime 的 Result 是主依据。
+    if (mark === 0 && session.settlement?.success) {
+      mark = session.settlement.score
     }
 
     let saturated = false

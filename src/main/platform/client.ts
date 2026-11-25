@@ -956,6 +956,13 @@ export class PlatformClient {
         // 任务板读取失败时保留上一次快照。
       }
 
+      // 成绩列表可能是空页；CEndTime 已成功且任务板已到账/封顶时，不再等成绩列表。
+      const taskCriterion = options.type === 2 ? 'MobileExam' : 'MockExam'
+      const task = board.items.find((item) => item.criterion === taskCriterion)
+      const settledByBoard = !!task && task.curAccumulate >= task.maxAccumulate
+      if (settlement.success && (points > 0 || settledByBoard)) {
+        break
+      }
       if (points > 0 && achievement?.endTime) {
         break
       }
