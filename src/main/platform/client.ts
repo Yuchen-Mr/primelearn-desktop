@@ -17,6 +17,7 @@ import {
   parseSettlement
 } from './exam-parsers'
 import { PlatformHttp, PlatformRequestError } from './http'
+import { createMobileSettlementPayload } from './mobile-settlement'
 import type { WriteGate } from './write-gate'
 import type { ExamBankDto, ExamStyleDto, ExamUnitDto, ExamYearDto } from '../../shared/ipc'
 import {
@@ -693,36 +694,42 @@ export class PlatformClient {
     return parseExamSubmit(body)
   }
 
-  /** 模拟考试结算（2026-11-23 平台改为 CloseEndTimeMobil，mxid2/mxid3 空串即可）。 */
-  async settleMockExam(ksmxid: string): Promise<ExamSettlementResult> {
+  /** 模拟考试结算：使用网页真实的 /Home/CEndTime + AES/RSA 参数。 */
+  async settleMockExam(ksmxid: string, rsaPublicKeyXml: string): Promise<ExamSettlementResult> {
+    const payload = createMobileSettlementPayload(ksmxid, rsaPublicKeyXml)
     const body = await this.write(() =>
       this.http.postForm(
-        '/Home/CloseEndTimeMobil',
-        {
-          ksmxid,
-          mxid2: '',
-          mxid3: ''
-        },
+        '/Home/CEndTime',
+        { ksmxid, mxid2: payload.mxid2, mxid3: payload.mxid3 },
         { timeoutMs: 60_000 }
       )
     )
-    return parseSettlement(body)
+    return this.parseCEndTimeSettlement(body)
   }
 
-  /** 手机考试结算（2026-11-23 平台改为 CloseEndTimeOne，mxid2/mxid3 空串即可）。 */
-  async settleMobileExam(ksmxid: string, _rsaPublicKeyXml: string): Promise<ExamSettlementResult> {
-    void _rsaPublicKeyXml // 2026-11-23 起平台结算不再使用 RSA 参数，保留入参兼容调用方
+  /** 手机考试结算：使用网页真实的 /Home/CEndTime + AES/RSA 参数。 */
+  async settleMobileExam(ksmxid: string, rsaPublicKeyXml: string): Promise<ExamSettlementResult> {
+    const payload = createMobileSettlementPayload(ksmxid, rsaPublicKeyXml)
     const body = await this.write(() =>
       this.http.postForm(
-        '/Home/CloseEndTimeOne',
-        {
-          ksmxid,
-          mxid2: '',
-          mxid3: ''
-        },
+        '/Home/CEndTime',
+        { ksmxid, mxid2: payload.mxid2, mxid3: payload.mxid3 },
         { timeoutMs: 60_000 }
       )
     )
+    return this.parseCEndTimeSettlement(body)
+  }
+
+  private parseCEndTimeSettlement(body: string): ExamSettlementResult {
+    try {
+      const root = JSON.parse(body) as { data?: Array<{ Result?: unknown }> }
+      const resultText = root.data?.[0]?.Result
+      if (typeof resultText === 'string') {
+        return parseSettlement(resultText)
+      }
+    } catch {
+      // fall through to raw parser
+    }
     return parseSettlement(body)
   }
 
@@ -913,7 +920,7 @@ export class PlatformClient {
     const settlement =
       options.type === 2
         ? await this.settleMobileExam(ksmxid, page.rsaPublicKeyXml)
-        : await this.settleMockExam(ksmxid)
+        : await this.settleMockExam(ksmxid, page.rsaPublicKeyXml)
 
     onProgress?.('核验')
     let achievement: ExamAchievement | null = null

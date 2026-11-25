@@ -404,7 +404,7 @@ export class ExamRunner {
             continue
           }
           const settlement = isMock
-            ? await this.client.settleMockExam(item.examDetailId)
+            ? await this.client.settleMockExam(item.examDetailId, page.rsaPublicKeyXml)
             : await this.client.settleMobileExam(item.examDetailId, page.rsaPublicKeyXml)
           this.onProgress?.(`【考试】补交未完成 ${item.examType}：${settlement.score} 分`)
           const boardAfter = await this.client.getTaskBoard()
@@ -506,10 +506,8 @@ export class ExamRunner {
 
     const questionsBefore = this.boardQuestions(active.before)
     const questionsAfter = this.boardQuestions(after)
-    const expectedQuestions = active.sessions.reduce(
-      (sum, session) => sum + session.questionCount,
-      0
-    )
+    // 题数口径以后台任务板缺口为准，而不是本轮计划场次×题数。
+    const expectedQuestions = Math.max(0, active.plan.exercisesQuestionGap)
     const missedQuestions = expectedQuestions - (questionsAfter - questionsBefore)
 
     if (studySecondsAfter !== null && active.studyBeforeSeconds != null) {
@@ -1093,9 +1091,37 @@ export class ExamRunner {
           attempt: session.settleAttempts,
           error: error instanceof Error ? error.message : String(error)
         })
+        const message = formatError(error)
         this.onProgress?.(
-          `【考试】结算 ${session.label} 失败（第 ${session.settleAttempts ?? 0} 次）：${formatError(error)}`
+          `【考试】结算 ${session.label} 失败（第 ${session.settleAttempts ?? 0} 次）：${message}`
         )
+
+        // 2026-11-23 平台 CloseEndTime 有时返回空响应，但任务板仍可能已到账/已封顶。
+        // 空响应不能直接判失败，先回读任务板/流水/成绩确认。
+        if (message.includes('结算响应为空')) {
+          try {
+            const known = await this.readSessionOutcome(session)
+            if (known.mark > 0 || known.points > 0 || known.saturated) {
+              const score = known.mark
+              this.onProgress?.(
+                `【考试】结算 ${session.label}：空响应，任务板复核确认` +
+                  (score > 0 ? `（成绩 ${score}）` : '（任务已封顶）')
+              )
+              return {
+                success: true,
+                score,
+                passed: score >= 60,
+                message: score > 0 ? '结算空响应，任务板复核确认' : '结算空响应，任务已封顶'
+              }
+            }
+            // 空响应且任务板没有任何增长：本次不再 5 次重试，避免日志刷屏和无效等待。
+            // 下次轮次/下次运行再复核即可。
+            this.onProgress?.(`【考试】结算 ${session.label}：空响应且任务板无增长，停止本轮重试`)
+            return null
+          } catch (probeError) {
+            console.warn('[忽略异常]', probeError)
+          }
+        }
       }
     }
 
@@ -1190,7 +1216,7 @@ export class ExamRunner {
   private settle(session: PersistedExamSession): Promise<ExamSettlementResult> {
     return session.type === 2
       ? this.client.settleMobileExam(session.ksmxid, session.rsaPublicKeyXml)
-      : this.client.settleMockExam(session.ksmxid)
+      : this.client.settleMockExam(session.ksmxid, session.rsaPublicKeyXml)
   }
 
   /** 今日学习秒数；接口不可用时返回 null。 */
