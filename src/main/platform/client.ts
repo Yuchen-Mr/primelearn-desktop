@@ -679,10 +679,14 @@ export class PlatformClient {
   /** 提交整卷答案。 */
   async submitAnswers(
     answer: string,
-    ksmxid: string
+    ksmxid: string,
+    type: 1 | 2 = 1
   ): Promise<{ success: boolean; message: string }> {
+    // 网页手机考试 main.js：l_isOne 为 true 时使用 DoWriteAnswerAllOne；
+    // 模拟考试使用 DoWriteAnswerAll。
+    const path = type === 2 ? '/Home/DoWriteAnswerAllOne' : '/Home/DoWriteAnswerAll'
     const body = await this.write(() =>
-      this.http.postForm('/Home/DoWriteAnswerAllOne', {
+      this.http.postForm(path, {
         answer,
         ksmxid
       })
@@ -699,7 +703,7 @@ export class PlatformClient {
     const payload = createMobileSettlementPayload(ksmxid, rsaPublicKeyXml)
     const body = await this.write(() =>
       this.http.postForm(
-        '/Home/CEndTime',
+        '/Home/CEndTimeMobil',
         { ksmxid, mxid2: payload.mxid2, mxid3: payload.mxid3 },
         { timeoutMs: 60_000 }
       )
@@ -712,7 +716,7 @@ export class PlatformClient {
     const payload = createMobileSettlementPayload(ksmxid, rsaPublicKeyXml)
     const body = await this.write(() =>
       this.http.postForm(
-        '/Home/CEndTime',
+        '/Home/CEndTimeOne',
         { ksmxid, mxid2: payload.mxid2, mxid3: payload.mxid3 },
         { timeoutMs: 60_000 }
       )
@@ -783,7 +787,7 @@ export class PlatformClient {
 
   /** 考试心跳；网页版考试期间每 60 秒调用一次，返回「时间到 / 已收卷」等提示。 */
   async heartbeatExam(ksmxid: string, type: 1 | 2): Promise<string> {
-    // 心跳是只读轮询：不占写闸门，避免与 submit/settle 争用导致超时
+    // 网页手机考试 main.js：手机考试 l_isOne=true 用 ExamClockOne；模拟用 ExamClockMobil。
     return this.http.postForm(type === 2 ? '/Home/ExamClockOne' : '/Home/ExamClockMobil', {
       ksmxid
     })
@@ -901,9 +905,12 @@ export class PlatformClient {
         elapsed += step
         try {
           await this.heartbeatExam(ksmxid, options.type)
+          // 网页版 ExamClock 成功后会调用 SaveDA()，把当前答案保存到平台；
+          // 只发心跳不保存答案时，平台不会产生手机练习/时长记录。
+          await this.submitAnswers(answer, ksmxid)
         } catch (error) {
           console.warn('[忽略异常]', error)
-          // 心跳失败不中断挂机，由上层决定是否放弃
+          // 心跳/保存失败不中断挂机，由上层决定是否放弃
         }
       }
     } else {

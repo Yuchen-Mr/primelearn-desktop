@@ -396,7 +396,7 @@ export class ExamRunner {
           await delay(300)
           const page = await this.client.getExamPage()
           const answer = buildExamAnswer(page.allQuestionArray)
-          const submit = await this.client.submitAnswers(answer, item.examDetailId)
+          const submit = await this.client.submitAnswers(answer, item.examDetailId, isMock ? 1 : 2)
           if (!submit.success) {
             this.onProgress?.(
               `【考试】继续 ${item.examDetailId.slice(0, 8)} 交卷失败：${submit.message}`
@@ -825,7 +825,7 @@ export class ExamRunner {
       this.onProgress?.(
         `【考试】交卷 ${session.label}：挂机 ${formatDuration(holdSeconds)}，${session.questionCount} 题`
       )
-      const submit = await this.client.submitAnswers(session.answer, session.ksmxid)
+      const submit = await this.client.submitAnswers(session.answer, session.ksmxid, session.type)
       active.lastSubmitAt = Date.now()
       session.submitAt = active.lastSubmitAt
       session.submitSuccess = submit.success
@@ -853,7 +853,11 @@ export class ExamRunner {
       if (submit.success && !(await this.confirmSubmitted(session))) {
         this.onProgress?.(`【考试】交卷 ${session.label}：未确认落库，重交一次`)
         try {
-          const again = await this.client.submitAnswers(session.answer, session.ksmxid)
+          const again = await this.client.submitAnswers(
+            session.answer,
+            session.ksmxid,
+            session.type
+          )
           active.lastSubmitAt = Date.now()
           session.submitAt = active.lastSubmitAt
           session.submitSuccess = again.success
@@ -1270,6 +1274,12 @@ export class ExamRunner {
       if (session.stage !== 'opened') {
         continue
       }
+
+      // 网页版 ExamClock 成功后调用 SaveDA()；应用心跳也必须同步保存答案，
+      // 否则平台只会返回考试分数，但不会记录手机练习/练习时长。
+      void this.client.submitAnswers(session.answer, session.ksmxid).catch(() => {
+        // 保存失败不阻断考试流程
+      })
 
       void this.client
         .heartbeatExam(session.ksmxid, session.type)
