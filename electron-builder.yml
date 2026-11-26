@@ -1,7 +1,8 @@
-appId: com.shaanmei.primelearn
+﻿appId: com.shaanmei.primelearn
 productName: PrimeLearn
 directories:
   buildResources: build
+asar: false
 files:
   - '!**/.vscode/*'
   - '!src/*'
@@ -49,3 +50,5 @@ appImage:
 npmRebuild: false
 electronDownload:
   mirror: https://npmmirror.com/mirrors/electron/
+
+
